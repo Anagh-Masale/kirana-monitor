@@ -182,13 +182,21 @@ async function route(req, env) {
     const id = url.searchParams.get("id");
     if (!id) return new Response("no id", { status: 400 });
     await ensureDetailCol(env);
-    const row = await env.DB.prepare("SELECT id,status,amount,customer,city,payment,placed_at,history,detail FROM orders WHERE id=?").bind(id).first();
+    const row = await env.DB.prepare("SELECT id,status,amount,customer,city,payment,placed_at,history,detail,repeat_of FROM orders WHERE id=?").bind(id).first();
     if (!row) return Response.json({ error: "not-found" });
     let extra = null;
     try { extra = await fetchOrderExtra(env, id); } catch (_) {}
+    // repeat chain: isi buyer ke kitne pehle ke order (count) + turant pehle wala id
+    let repeatCount = 0;
+    if (row.repeat_of) {
+      try {
+        let cur = row.repeat_of, guard = 0;
+        while (cur && guard++ < 50) { repeatCount++; const pr = await env.DB.prepare("SELECT repeat_of FROM orders WHERE id=?").bind(String(cur)).first(); cur = pr && pr.repeat_of; }
+      } catch (_) {}
+    }
     return Response.json({
       id: row.id, status: row.status, amount: row.amount, customer: row.customer, city: row.city,
-      payment: row.payment, placed_at: row.placed_at,
+      payment: row.payment, placed_at: row.placed_at, repeat_of: row.repeat_of || null, repeat_count: repeatCount,
       history: row.history ? JSON.parse(row.history) : [],
       detail: row.detail ? JSON.parse(row.detail) : null, extra,
     });
@@ -546,7 +554,7 @@ async function loadDashboard(env) {
     q("SELECT * FROM runs ORDER BY ts DESC LIMIT 1").first(),
     q("SELECT ts,metrics,status_counts FROM runs WHERE ok=1 ORDER BY ts DESC LIMIT 2").all(),
     q("SELECT id,ts,type,title FROM events ORDER BY id DESC LIMIT 150").all(),
-    q("SELECT id,status,amount,customer,city,placed_at,payment,first_seen,updated_at,detail,items FROM orders ORDER BY CAST(id AS INTEGER) DESC LIMIT 300").all(),
+    q("SELECT id,status,amount,customer,city,placed_at,payment,first_seen,updated_at,detail,items,repeat_of FROM orders ORDER BY CAST(id AS INTEGER) DESC LIMIT 300").all(),
     q("SELECT placed_at, first_seen FROM orders ORDER BY first_seen DESC LIMIT 3000").all(),
     q("SELECT ok FROM runs WHERE ts > ?", now - 864e5).all(),
     getSetting(env, "failing"),
@@ -1054,6 +1062,7 @@ let detailColReady = false;
 async function ensureDetailCol(env) {
   if (detailColReady) return;
   try { await env.DB.prepare("ALTER TABLE orders ADD COLUMN detail TEXT").run(); } catch (_) {}
+  try { await env.DB.prepare("ALTER TABLE orders ADD COLUMN repeat_of TEXT").run(); } catch (_) {}
   detailColReady = true;
 }
 
@@ -1195,42 +1204,17 @@ async function directNewOrderPoll(env) {
   const insTs = JSON.parse((await getSetting(env, "insights")) || "null")?.ts || 0;
   if (now - insTs > 25 * 60000) { await fetchInsights(env).catch(() => {}); await fetchRatings(env).catch(() => {}); }
   const orders = j.data.data || [];
-  // Har order ka detail (address etc.) store/update karo — order details ke liye
   await ensureDetailCol(env);
-  const dStmts = orders.filter((o) => o.order_id != null)
-    .map((o) => env.DB.prepare("UPDATE orders SET detail=? WHERE id=?").bind(JSON.stringify(detailOf(o)), String(o.order_id)));
-  for (let i = 0; i < dStmts.length; i += 50) await env.DB.batch(dStmts.slice(i, i + 50));
   const existing = new Set((await env.DB.prepare("SELECT id FROM orders").all()).results.map((r) => r.id));
-  if (existing.size === 0) return { ok: true, seeded: 0 }; // baseline browser lane banayega
-  const fresh = orders.filter((o) => o.order_id != null && !existing.has(String(o.order_id)));
-  if (!fresh.length) return { ok: true, new: 0 };
+  if (existing.size === 0) { await sweepOrdersWide(env).catch(() => {}); return { ok: true, seeded: 1 }; } // pehli baar: wide sweep se poora backfill (silent)
 
-  const mk = (o) => {
-    const id = String(o.order_id);
-    const amount = num(o.total);
-    const status = niceStatus(o.display_status || o.delivery_status);
-    const customer = o.address_name || o.store_name || "";
-    const city = o.address_city || (o.user && o.user.district) || "";
-    const payment = o.payment_mode === "COD" ? "COD" : o.advance_taken ? "Partially Paid" : o.payment_mode || "";
-    return { id, amount, status, customer, city, payment, placedAt: o.order_date || null, detail: JSON.stringify(detailOf(o)) };
-  };
-  const items = fresh.map(mk);
-  const stmts = [];
-  for (const o of items) {
-    stmts.push(
-      env.DB.prepare(
-        "INSERT OR IGNORE INTO orders(id,status,amount,customer,city,placed_at,payment,detail,first_seen,updated_at,history) VALUES(?,?,?,?,?,?,?,?,?,?,?)"
-      ).bind(o.id, o.status, o.amount, o.customer || null, o.city || null, o.placedAt, o.payment || null, o.detail, now, now, JSON.stringify([{ s: o.status, t: now }]))
-    );
-    stmts.push(
-      env.DB.prepare("INSERT INTO events(ts,type,title) VALUES(?,?,?)").bind(now, "new_order", describe({ type: "new_order", ...o }))
-    );
-  }
-  for (let i = 0; i < stmts.length; i += 50) await env.DB.batch(stmts.slice(i, i + 50));
+  // upsert: detail+amount refresh sabka, status change existing ka, naye insert — ek hi jagah
+  const { newOrders, statusChanges } = await upsertOrders(env, orders, now);
+  // recent-window status change (eg transit→delivered) par push + mail
+  await notifyStatusChanges(env, statusChanges, now).catch(() => {});
+  if (!newOrders.length) return { ok: true, new: 0, status: statusChanges.length };
 
-  // Inventory: fast-lane se mile naye orders par bhi stock ghatao (ledger se double nahi hoga)
-  await applyInventoryForNewOrders(env, items.map((o) => o.id)).catch(() => {});
-
+  const items = newOrders;
   // Notification + mail (new order = dono, aapke rule ke hisaab se)
   const title = items.length === 1
     ? `🆕 New order #${items[0].id} · ${inr(items[0].amount)}`
@@ -1364,6 +1348,23 @@ function buildBotContext(d) {
   const returnAreas = Object.entries(areaStats).filter(([, s]) => s.bad > 0).sort((a, b) => b[1].bad - a[1].bad || (b[1].bad / b[1].tot) - (a[1].bad / a[1].tot)).slice(0, 6);
   if (returnAreas.length) L.push(`- RETURN/RTO/NDR HOTSPOT (sabse zyada return/cancel yahan — yahan COD confirm/verify karo): ${returnAreas.map(([ar, s]) => `${ar} = ${s.bad}/${s.tot} return (${Math.round(s.bad / s.tot * 100)}%)`).join("; ")}.`);
 
+  // MONEY: GMV, AOV, atka hua paisa, RTO se loss
+  const gmv = orders.reduce((a, o) => a + amt(o), 0);
+  const openVal = orders.filter((o) => /transit|shipment|confirmed|out for deliver|process|pack|pick/i.test(o.status || "")).reduce((a, o) => a + amt(o), 0);
+  const rtoVal = orders.filter((o) => /rto|return|reject|undeliver/i.test(o.status || "")).reduce((a, o) => a + amt(o), 0);
+  const delVal = orders.filter((o) => /deliver/i.test(o.status || "") && !/rto/i.test(o.status || "")).reduce((a, o) => a + amt(o), 0);
+  const aov = orders.length ? gmv / orders.length : 0;
+  L.push(`- MONEY: tracked GMV ${rupee(gmv)} (${orders.length} order), AOV ${rupee(aov)}. Delivered value ${rupee(delVal)}. Abhi transit/open me atka: ${rupee(openVal)}. RTO/return me phasa (loss risk): ${rupee(rtoVal)}.`);
+  if (delivered + rto + ndr > 0) L.push(`- RATES: delivered ${Math.round(delivered / orders.length * 100)}%, RTO ${Math.round(rto / orders.length * 100)}%, NDR ${Math.round(ndr / orders.length * 100)}%, cancel ${Math.round(cancelled / orders.length * 100)}% (tracked orders par).`);
+  // REPEAT: precise flag (repeat_of) se repeat-rate + repeat buyers ki value
+  const repOrders = orders.filter((o) => o.repeat_of);
+  const buyers = new Set(Object.keys(byKey)).size;
+  if (orders.length) L.push(`- REPEAT RATE: ${repOrders.length}/${orders.length} order repeat (${Math.round(repOrders.length / orders.length * 100)}%), ${buyers} alag buyer, ${repeat.length} buyer ne 1 se zyada baar order kiya. Repeat buyer = sona; inhe gift-card/WhatsApp se pakad ke rakho.`);
+  // VELOCITY: pichhle 7 din vs usse pehle ke 7 din (first_seen se)
+  const inWin = (o, a, b) => { const t = Number(o.first_seen) || 0; return t > now - a && t <= now - b; };
+  const last7 = orders.filter((o) => inWin(o, 7 * 864e5, 0)).length, prev7 = orders.filter((o) => inWin(o, 14 * 864e5, 7 * 864e5)).length;
+  if (last7 || prev7) L.push(`- VELOCITY: pichhle 7 din ${last7} naye order, usse pehle 7 din ${prev7}. ${last7 > prev7 ? "Upar ja raha" : last7 < prev7 ? "Neeche — dekho kyun" : "Flat"}.`);
+
   const inv = (d.inventory?.rows || []);
   const oosNow = inv.filter((r) => Number(r.portal_oos) === 1 || (r.tracking && r.status === "oos"));
   if (oosNow.length) L.push(`- ABHI OUT OF STOCK (sale ruk rahi hai): ${oosNow.map((r) => r.name || r.sku).join(", ")}.`);
@@ -1374,6 +1375,16 @@ function buildBotContext(d) {
   if (ins.length) {
     const sorted = [...ins].sort((a, b) => (b.orders || 0) - (a.orders || 0));
     L.push(`- Top sellers (orders): ${sorted.slice(0, 3).map((p) => `${p.name}(${p.orders || 0})`).join(", ")}. Weak sellers: ${sorted.slice(-3).map((p) => `${p.name}(${p.orders || 0})`).join(", ")}.`);
+    // STOCK COVER: top seller ki 30-din units se daily rate → kitne din ka stock bacha
+    const covers = [];
+    for (const p of sorted.slice(0, 6)) {
+      const rate = (Number(p.units) || 0) / 30; if (rate <= 0) continue;
+      const row = inv.find((r) => normKey(r.name) === normKey(p.name) && r.tracking);
+      if (!row) continue;
+      const days = Math.floor((Number(row.units) || 0) / rate);
+      if (days <= 10) covers.push(`${p.name}: ~${days} din ka stock (rate ${rate.toFixed(1)} pcs/din)`);
+    }
+    if (covers.length) L.push(`- STOCK COVER WARNING (jaldi khatam honge, pehle hi restock): ${covers.join("; ")}.`);
   }
   const rts = d.ratings;
   if (rts && rts.products) {
@@ -1424,8 +1435,9 @@ Baat karne ka tareeka:
 - Sirf DATA se bolo. Jo number DATA me hai wahi do; jo nahi hai saaf bolo, banao mat. Count/total/average khud EXACT jodo (₹ me, dhyaan se).
 - Business sawaal (sale kaise badhe, kya theek karun, kahan dikkat hai) par: DATA ke BUSINESS SIGNALS, RETURN/RTO HOTSPOT areas, OOS products, NDR/RTO, low ratings, weak/top sellers, repeat customers, Kirana suggestions — in sab se 3-5 CONCRETE actionable points. Jaise "X OOS hai → roz sale ruk rahi, restock", "[Area] me Y% return → waha COD confirm/verify karo", "Z slow seller → combo me daal ke push karo".
 - "Return/RTO area kahan sabse zyada" poochhe → RETURN HOTSPOT section se area + % do.
-- Repeat customer HAMESHA naam + pincode dono se (sirf naam se nahi — alag pincode alag customer).
+- Repeat customer HAMESHA naam + pincode dono se (sirf naam se nahi — alag pincode alag customer). REPEAT RATE, MONEY (GMV/AOV/atka paisa/RTO loss), VELOCITY, STOCK COVER signals use karo jahan relevant ho.
 - Product naam poora match karo (sirf "masala" se koi bhi mat pakdo). "stock"=STOCK section, product ke orders/units=PRODUCT-WISE SALES, aaj/kal sale=ORDERS/METRICS.
+- Jab business advice do: ₹-IMPACT se PRIORITIZE karo (sabse zyada paisa jahan ban/bach raha wahi pehle), har point me ek CONCRETE agla kadam + jahan ho sake order id / area / product naam quote karo. Aakhri me 1 line: "abhi sabse pehle kya karun" (ek hi cheez).
 - Tone: seedha, practical, Hinglish (user ki bhasha me). Koi khokhli tareef ya jhooth nahi. Points/line-break tabhi jab zaroori.
 
 ${ctx}`;
@@ -1446,7 +1458,7 @@ ${ctx}`;
     ].filter((m, i, a) => m && a.indexOf(m) === i);
     for (const model of candidates) {
       try {
-        const r = await env.AI.run(model, { messages, max_tokens: 900, temperature: 0.3 });
+        const r = await env.AI.run(model, { messages, max_tokens: 1200, temperature: 0.3 });
         const clean = String((r && (r.response || r.result)) || (typeof r === "string" ? r : "")).trim();
         if (clean) {
           if (cached !== model) await setSetting(env, "ai_model_ok", model);
@@ -1670,6 +1682,118 @@ function istMinutes(ts) {
 }
 const isQuiet = (ts) => istMinutes(ts) < 7 * 60 + 30;
 
+// ---- Order upsert (fast lane + wide sweep dono isko use karte hain) ----
+// raw = gateway get_orders objects. Returns {newOrders, statusChanges}. notify yahan NAHI hota.
+async function upsertOrders(env, raw, now) {
+  await ensureDetailCol(env);
+  const existing = new Map((await env.DB.prepare("SELECT id,status,history FROM orders").all()).results.map((r) => [r.id, r]));
+  const stmts = [], newOrders = [], statusChanges = [];
+  for (const o of raw) {
+    if (o == null || o.order_id == null) continue;
+    const id = String(o.order_id);
+    const status = niceStatus(o.display_status || o.delivery_status);
+    const amount = num(o.total);
+    const customer = o.address_name || o.store_name || "";
+    const city = o.address_city || (o.user && o.user.district) || "";
+    const payment = o.payment_mode === "COD" ? "COD" : o.advance_taken ? "Partially Paid" : o.payment_mode || "";
+    const detail = JSON.stringify(detailOf(o));
+    const ex = existing.get(id);
+    if (!ex) {
+      stmts.push(env.DB.prepare(
+        "INSERT OR IGNORE INTO orders(id,status,amount,customer,city,placed_at,payment,detail,first_seen,updated_at,history) VALUES(?,?,?,?,?,?,?,?,?,?,?)"
+      ).bind(id, status, amount, customer || null, city || null, o.order_date || null, payment || null, detail, now, now, JSON.stringify([{ s: status, t: now }])));
+      newOrders.push({ id, amount, status, customer, city, payment, detail });
+    } else {
+      stmts.push(env.DB.prepare("UPDATE orders SET detail=?, amount=? WHERE id=?").bind(detail, amount, id));
+      if (status && ex.status !== status) {
+        const h = JSON.parse(ex.history || "[]"); h.push({ s: status, t: now });
+        stmts.push(env.DB.prepare("UPDATE orders SET status=?, updated_at=?, history=? WHERE id=?").bind(status, now, JSON.stringify(h), id));
+        statusChanges.push({ type: "status", id, from: ex.status, to: status, customer, amount });
+      }
+    }
+  }
+  for (const c of statusChanges) stmts.push(env.DB.prepare("INSERT INTO events(ts,type,title) VALUES(?,?,?)").bind(now, "status", describe(c)));
+  for (const n of newOrders) stmts.push(env.DB.prepare("INSERT INTO events(ts,type,title) VALUES(?,?,?)").bind(now, "new_order", describe({ type: "new_order", ...n })));
+  for (let i = 0; i < stmts.length; i += 50) await env.DB.batch(stmts.slice(i, i + 50));
+  if (newOrders.length) await applyInventoryForNewOrders(env, newOrders.map((n) => n.id)).catch(() => {});
+  for (const c of statusChanges) if (/cancel/i.test(c.to || "")) await restoreInventory(env, c.id).catch(() => {});
+  return { newOrders, statusChanges };
+}
+
+// Status-change ke liye push + (sirf mail-worthy par) mail — fast lane ke recent window me
+async function notifyStatusChanges(env, changes, now) {
+  if (!changes.length) return;
+  const p = buildNotice(changes, {});
+  await pushNotify(env, p.kind || "change", p.title, p.body).catch(() => {});
+  const mailStatus = new RegExp((env.MAIL_STATUSES || "deliver").split(",").map((x) => x.trim()).filter(Boolean).join("|") || "^$", "i");
+  const worthy = changes.filter((c) => mailStatus.test(c.to || ""));
+  if (!worthy.length) return;
+  const prev = await env.DB.prepare("SELECT metrics,status_counts FROM runs WHERE ok=1 ORDER BY ts DESC LIMIT 1").first();
+  const pm = prev ? JSON.parse(prev.metrics || "{}") : {}, pc = prev ? JSON.parse(prev.status_counts || "{}") : {};
+  const time = new Date(now).toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata", hour: "2-digit", minute: "2-digit", hour12: true });
+  await sendMail(env, `[Kirana Club] ${worthy.map((c) => "#" + c.id + " " + c.to).slice(0, 3).join(", ")} – ${time}`,
+    emailHtml({ kind: "report", firstRun: false, changes: worthy, metrics: pm, prevMetrics: pm, statusCounts: pc, env, now }), "order").catch(() => {});
+}
+
+// WIDE SWEEP: purane orders (jo 3-din window se bahar hain) ka status/detail refresh + backfill.
+// Har order DB me rahe + "transit me atke" order delivered hote hi update ho. Silent (koi mail/push nahi).
+async function sweepOrdersWide(env) {
+  let cookie = await getSetting(env, "GW_COOKIE");
+  if (!cookie) cookie = cookieHeaderFromState(await getSetting(env, "KC_STATE"));
+  if (!cookie) return { ok: false, reason: "no-cookie" };
+  const base = env.GW_BASE || "https://gateway.kirana.club";
+  const now = Date.now();
+  const days = Number(env.ORDER_SWEEP_DAYS || 180);
+  let all = [];
+  for (let offset = 0; offset < 500; offset += 50) {
+    let res, text;
+    try {
+      res = await fetch(base + GW_ORDERS, {
+        method: "POST", headers: { ...GW_HEADERS, cookie },
+        body: JSON.stringify({ status: [], limit: 50, offset, from: now - days * 864e5, to: now + 6e5, user_id: "", order_amount: { min: 0, max: 10000000 }, courier: [], source: ["KC"], warehouse: [] }),
+      });
+      text = await res.text();
+    } catch (_) { break; }
+    const setC = typeof res.headers.getSetCookie === "function" ? res.headers.getSetCookie() : res.headers.get("set-cookie") ? [res.headers.get("set-cookie")] : [];
+    let j = null; try { j = JSON.parse(text); } catch (_) {}
+    if (res.status !== 200 || !j || j.status !== "OK" || !j.data) break;
+    if (setC.length) { cookie = mergeSetCookies(cookie, setC); await setSetting(env, "GW_COOKIE", cookie); }
+    const batch = j.data.data || [];
+    all = all.concat(batch);
+    if (batch.length < 50) break;
+  }
+  if (!all.length) return { ok: true, n: 0 };
+  const r = await upsertOrders(env, all, now);
+  await computeRepeats(env).catch(() => {});
+  await setSetting(env, "order_sweep", JSON.stringify({ ts: now, n: all.length, statusFixed: r.statusChanges.length, newFound: r.newOrders.length }));
+  return { ok: true, n: all.length, statusFixed: r.statusChanges.length };
+}
+
+// REPEAT-ORDER detection: same buyer (naam + pincode) ka pehle ka order id link karo.
+// repeat_of = usi buyer ka sabse recent EARLIER order (chronology = numeric order id).
+function normKey(s) { return String(s || "").toLowerCase().replace(/[^a-z0-9ऀ-ॿ]+/g, " ").trim().replace(/\s+/g, " "); }
+async function computeRepeats(env) {
+  await ensureDetailCol(env);
+  const rows = (await env.DB.prepare("SELECT id,customer,detail FROM orders").all()).results;
+  const parsed = [];
+  for (const r of rows) {
+    let d = {}; try { d = JSON.parse(r.detail || "{}"); } catch (_) {}
+    const name = normKey(d.customer || r.customer || "");
+    const pin = String(d.pincode || "").replace(/\D/g, "");
+    const loc = pin || normKey(d.city || "");
+    if (!name || !loc) { parsed.push({ id: r.id, key: null }); continue; }
+    parsed.push({ id: r.id, key: name + "|" + loc, t: Number(String(r.id).replace(/\D/g, "")) || 0 });
+  }
+  parsed.sort((a, b) => (a.t || 0) - (b.t || 0));
+  const lastByKey = new Map(), upd = [];
+  for (const o of parsed) {
+    const prev = o.key ? lastByKey.get(o.key) : null;
+    upd.push(env.DB.prepare("UPDATE orders SET repeat_of=? WHERE id=?").bind(prev || null, o.id));
+    if (o.key) lastByKey.set(o.key, o.id);
+  }
+  for (let i = 0; i < upd.length; i += 50) await env.DB.batch(upd.slice(i, i + 50));
+}
+
 async function cronTick(env) {
   const now = Date.now();
   if (isQuiet(now)) return; // raat: silent
@@ -1703,6 +1827,7 @@ async function cronTick(env) {
   await fetchRatings(env).catch(() => {});
   await checkScheduledOOS(env).catch(() => {});
   await syncPortalStatus(env).catch(() => {});
+  await sweepOrdersWide(env).catch(() => {}); // purane orders ka status refresh + full backfill + repeat compute
   await enrichOrderItems(env, 10).catch(() => {});
   await maybeSendLowDigest(env).catch(() => {});
   await dispatch(env);

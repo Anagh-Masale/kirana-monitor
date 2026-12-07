@@ -90,7 +90,8 @@ td.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
 .bkrow.sum{background:var(--bg)}.bkrow.sum .bknm{font-weight:500;color:var(--muted)}.bkrow.sum .bkv{font-weight:600}
 .bkrow.tot{background:var(--mute-bg)}.bkrow.tot .bknm,.bkrow.tot .bkv{font-weight:800;font-size:15px}
 .toast{position:fixed;left:50%;top:16px;transform:translateX(-50%) translateY(-16px);opacity:0;visibility:hidden;pointer-events:none;transition:transform .35s ease,opacity .3s ease;z-index:50;
-background:#1E1914;color:#fff;border-radius:14px;padding:14px 18px;box-shadow:0 10px 30px rgba(0,0,0,.25);width:min(92vw,420px)}
+background:#1E1914;color:#fff;border-radius:14px;padding:14px 18px;box-shadow:0 10px 30px rgba(0,0,0,.25);width:min(92vw,420px);touch-action:none;user-select:none;cursor:grab}
+.toast.show::after{content:"⌃ swipe / tap to close";position:absolute;right:14px;bottom:3px;font-size:9px;opacity:.5;font-weight:600;letter-spacing:.3px}
 .toast.show{transform:translateX(-50%) translateY(0);opacity:1;visibility:visible;pointer-events:auto}.toast b{display:block;font-size:15px;margin-bottom:3px}.toast span{font-size:13.5px;opacity:.85;white-space:pre-line}
 .toast.order{background:#1E7F55}
 .fab{position:fixed;right:18px;bottom:18px;z-index:58;width:58px;height:58px;border-radius:50%;background:var(--accent);color:#fff;font-size:27px;line-height:1;border:0;cursor:pointer;box-shadow:0 10px 26px rgba(196,98,58,.5);display:flex;align-items:center;justify-content:center;transition:transform .15s ease}
@@ -155,6 +156,9 @@ footer{margin-top:28px;display:flex;gap:10px;flex-wrap:wrap;justify-content:flex
 .fchip.on{background:var(--ink);color:#fff;border-color:var(--ink)}
 .fchip.fnew{border-color:var(--new);color:var(--new);background:var(--new-bg)}
 .fchip.fnew.on{background:var(--new);color:#fff;border-color:var(--new)}
+.fchip.frep{border-color:#7a4bd0;color:#7a4bd0;background:#f3eefc}.fchip.frep.on{background:#7a4bd0;color:#fff;border-color:#7a4bd0}
+.rptag{display:inline-block;font-size:11px;font-weight:800;color:#7a4bd0;background:#f3eefc;border:1px solid #e0d2f7;border-radius:7px;padding:1px 7px;margin-left:4px;cursor:pointer;vertical-align:middle}
+.rptbanner{background:#f3eefc;border:1px solid #e0d2f7;border-radius:11px;padding:10px 12px;font-size:13px;color:#4a2f80;margin-bottom:12px}.rptbanner a{color:#7a4bd0;font-weight:800;cursor:pointer;white-space:nowrap}
 .scrolllist{max-height:68vh;overflow:auto;margin:0 -8px}
 .lead{list-style:none;margin:0;padding:0}
 .lead li{display:grid;grid-template-columns:26px 1fr auto;gap:10px;padding:11px 2px;border-bottom:1px solid var(--line);align-items:center}
@@ -403,7 +407,7 @@ function showSec(s){document.querySelectorAll(".sec").forEach(function(e){e.clas
   document.querySelectorAll(".menu .panel a").forEach(function(a){a.classList.toggle("on",a.dataset.sec===s);});
   try{localStorage.setItem("kcsec",s);}catch(_){}toggleMenu(0);window.scrollTo(0,0);if(s==="cards"&&typeof loadAssetsForCards==="function")loadAssetsForCards();}
 function filterOrders(el,st){document.querySelectorAll("#sec-orders .fchip").forEach(function(c){c.classList.toggle("on",c===el);});
-  document.querySelectorAll("#obody tr").forEach(function(r){r.style.display=(!st||r.dataset.st===st)?"":"none";});}
+  document.querySelectorAll("#obody tr").forEach(function(r){var show=!st||(st==="__repeat__"?r.dataset.rep==="1":r.dataset.st===st);r.style.display=show?"":"none";});}
 try{var _s=localStorage.getItem("kcsec");if(_s&&document.getElementById("sec-"+_s))showSec(_s);}catch(_){}
 async function loginStart(){var e=(document.getElementById("lgEmail").value||"").trim();var m=document.getElementById("lgMsg");var b=document.getElementById("lgBtn1");
  if(!e){m.textContent="Email daaliye";return;}b.disabled=true;m.textContent="OTP bhej rahe hain…";
@@ -480,7 +484,7 @@ function cfv(id){var e=document.getElementById(id);return e?e.value.trim():"";}
 function buildPrompt(){
  var gift=cfv("cf-gift"),gifthi=cfv("cf-gifthi"),mo=cfv("cf-minorder")||"2000",wa=cfv("cf-wa")||"77399 61284";var p;
  if(cardCurType==="thanks"){
-  p='Design a premium, print-ready gift note card for an Indian spice brand "Anagh Masale". Landscape 3:2 (printed on the TOP HALF of an A4 page), single side.\\n\\nSTYLE: warm festive premium Indian look. Deep green (#1f5f3a) main, saffron/orange (#d97a00) + cream accents. Subtle whole spices (cardamom, cinnamon, star anise, red chillies) and light rangoli/mandala at corners; keep centre clean. A small gift box with ribbon and 10 masala sachets as the main illustration. Clean bold highly readable fonts; Hindi in clear Devanagari, NO spelling mistakes, text sharp.\\n\\nTEXT (use exactly, in order):\\nTop heading: Thank You for Your Repeat Order!\\n'+'\\u0926\\u094b\\u092c\\u093e\\u0930\\u093e \\u0911\\u0930\\u094d\\u0921\\u0930 \\u0915\\u0930\\u0928\\u0947 \\u0915\\u0947 \\u0932\\u093f\\u090f \\u0927\\u0928\\u094d\\u092f\\u0935\\u093e\\u0926!\\nMiddle (gift highlight, inside a ribbon/badge, most eye-catching):\\nYour FREE Gift / \\u0906\\u092a\\u0915\\u093e FREE \\u0917\\u093f\\u092b\\u094d\\u091f\\n'+gift+'\\n'+gifthi+'\\nLine below gift: A small thank-you for trusting Anagh Masale and ordering above \\u20b9'+mo+'. / \\u20b9'+mo+' \\u0938\\u0947 \\u090a\\u092a\\u0930 \\u0915\\u093e \\u0911\\u0930\\u094d\\u0921\\u0930 \\u0915\\u0930\\u0928\\u0947 \\u0914\\u0930 \\u0905\\u0928\\u0918 \\u092e\\u0938\\u093e\\u0932\\u0947 \\u092a\\u0930 \\u092d\\u0930\\u094b\\u0938\\u093e \\u0915\\u0930\\u0928\\u0947 \\u0915\\u0947 \\u0932\\u093f\\u090f \\u090f\\u0915 \\u091b\\u094b\\u091f\\u093e \\u0938\\u093e \\u0924\\u094b\\u0939\\u092b\\u093c\\u093e\\u0964\\nBottom: Keep ordering on Kirana Club. More gifts on your next big order! / Kirana Club \\u092a\\u0930 \\u0911\\u0930\\u094d\\u0921\\u0930 \\u0915\\u0930\\u0924\\u0947 \\u0930\\u0939\\u093f\\u090f\\u0964\\nFooter: Anagh Masale | Muzaffarpur, Bihar | WhatsApp: '+wa+'\\n\\nRULES: no other text/logos/watermarks. 8-10mm clean margin all sides. High resolution, print-ready.';
+  p='Design a premium, print-ready gift note card for an Indian spice brand "Anagh Masale". Landscape ratio 1.41:1 (approx 99:70 — fills the TOP HALF of an A4 page), single side. FULL-BLEED: background colour and corner art must reach ALL FOUR edges, NO white border anywhere.\\n\\nSTYLE: warm festive premium Indian look. Deep green (#1f5f3a) main, saffron/orange (#d97a00) + cream accents. Subtle whole spices (cardamom, cinnamon, star anise, red chillies) and light rangoli/mandala at corners; keep centre clean. A small gift box with ribbon and 10 masala sachets as the main illustration. Clean bold highly readable fonts; Hindi in clear Devanagari, NO spelling mistakes, text sharp.\\n\\nTEXT (use exactly, in order):\\nTop heading: Thank You for Your Repeat Order!\\n'+'\\u0926\\u094b\\u092c\\u093e\\u0930\\u093e \\u0911\\u0930\\u094d\\u0921\\u0930 \\u0915\\u0930\\u0928\\u0947 \\u0915\\u0947 \\u0932\\u093f\\u090f \\u0927\\u0928\\u094d\\u092f\\u0935\\u093e\\u0926!\\nMiddle (gift highlight, inside a ribbon/badge, most eye-catching):\\nYour FREE Gift / \\u0906\\u092a\\u0915\\u093e FREE \\u0917\\u093f\\u092b\\u094d\\u091f\\n'+gift+'\\n'+gifthi+'\\nLine below gift: A small thank-you for trusting Anagh Masale and ordering above \\u20b9'+mo+'. / \\u20b9'+mo+' \\u0938\\u0947 \\u090a\\u092a\\u0930 \\u0915\\u093e \\u0911\\u0930\\u094d\\u0921\\u0930 \\u0915\\u0930\\u0928\\u0947 \\u0914\\u0930 \\u0905\\u0928\\u0918 \\u092e\\u0938\\u093e\\u0932\\u0947 \\u092a\\u0930 \\u092d\\u0930\\u094b\\u0938\\u093e \\u0915\\u0930\\u0928\\u0947 \\u0915\\u0947 \\u0932\\u093f\\u090f \\u090f\\u0915 \\u091b\\u094b\\u091f\\u093e \\u0938\\u093e \\u0924\\u094b\\u0939\\u092b\\u093c\\u093e\\u0964\\nBottom: Keep ordering on Kirana Club. More gifts on your next big order! / Kirana Club \\u092a\\u0930 \\u0911\\u0930\\u094d\\u0921\\u0930 \\u0915\\u0930\\u0924\\u0947 \\u0930\\u0939\\u093f\\u090f\\u0964\\nFooter: Anagh Masale | Muzaffarpur, Bihar | WhatsApp: '+wa+'\\n\\nRULES: no other text/logos/watermarks. Background/art bleeds to all four edges (no white border); keep TEXT within a 10mm safe margin. High resolution, print-ready.';
  }else{
   p='Design ONE print-ready landscape thank-you + rating-steps card for an Indian spice brand "Anagh Masale". A5 landscape 210x148mm, keep all text/important elements 10mm inside edges. Single side.\\n\\nSTYLE: warm premium village-friendly flat vector, high contrast, large bold readable text (bold sans supporting Devanagari like Mukta/Hind). Colours deep green #1F5C3A, cream #FFF6E3, turmeric #F5A31A, dark brown text #3B2314. Subtle whole-spice illustrations only along corners/edges, never behind text.\\n\\nLAYOUT:\\n1) Top green band: empty white circle top-left for logo (leave blank). Hindi headline \\u0927\\u0928\\u094d\\u092f\\u0935\\u093e\\u0926! \\u0906\\u092a\\u0928\\u0947 Anagh \\u092e\\u0938\\u093e\\u0932\\u093e \\u091a\\u0941\\u0928\\u093e + small English \"Thank you for choosing Anagh Masala\".\\n2) Turmeric strip: \\u0905\\u0917\\u0932\\u0947 \\u092a\\u093e\\u0930\\u094d\\u0938\\u0932 \\u092e\\u0947\\u0902 \\u092a\\u093e\\u090f\\u0902 FREE \\u0917\\u093f\\u092b\\u094d\\u091f \\u092a\\u0948\\u0915 / Get a FREE gift pack in your next parcel.\\n3) Four step cards (icons star, video, whatsapp, parcel; badges 1-4), Hindi large + English small:\\n 1. Kirana Club \\u0910\\u092a \\u092e\\u0947\\u0902 \\u0938\\u091a\\u094d\\u091a\\u0940 \\u0930\\u0947\\u091f\\u093f\\u0902\\u0917 \\u0926\\u0947\\u0902 / Give an honest rating on Kirana Club\\n 2. Kirana Club \\u092a\\u0930 20-30 \\u0938\\u0947\\u0915\\u0902\\u0921 \\u0915\\u093e \\u0935\\u0940\\u0921\\u093f\\u092f\\u094b \\u0921\\u093e\\u0932\\u0947\\u0902 / Post a 20-30 sec video\\n 3. \\u0938\\u094d\\u0915\\u094d\\u0930\\u0940\\u0928\\u0936\\u0949\\u091f WhatsApp \\u0915\\u0930\\u0947\\u0902: '+wa+' / WhatsApp the screenshot\\n 4. \\u0905\\u0917\\u0932\\u093e \\u0911\\u0930\\u094d\\u0921\\u0930 \\u20b9'+mo+'+ \\u0915\\u0930\\u0947\\u0902, Order ID \\u092d\\u0947\\u091c\\u0947\\u0902 / Next order \\u20b9'+mo+'+, send the Order ID\\n4) Green footer: empty white square bottom-right for QR (leave blank) with \"WhatsApp: '+wa+'\" under it; left cream \"Anagh Masale | Taste the Purity, Feel the Tradition\". Tiny: One gift per order | Valid on \\u20b9'+mo+'+ order within 30 days | While stocks last.\\n\\nRULES: render all quoted text EXACTLY, correct Devanagari, no lorem. Do NOT draw any logo/QR (leave blanks). No photos of people. 300 DPI print quality.';
  }
@@ -501,7 +505,7 @@ function wrapText(ctx,text,x,y,maxW,lh){var words=(text||"").split(" "),line="",
 function drawLogoOn(ctx,cx,cy,r,cb){if(window._logo){var im=new Image();im.onload=function(){var s=Math.min(2*r/im.width,2*r/im.height);var w=im.width*s,h=im.height*s;ctx.drawImage(im,cx-w/2,cy-h/2,w,h);cb&&cb();};im.onerror=function(){cb&&cb();};im.src=window._logo;}else{cb&&cb();}}
 function renderTemplate(){
  var gift=cfv("cf-gift"),gifthi=cfv("cf-gifthi"),mo=cfv("cf-minorder")||"2000",wa=cfv("cf-wa")||"77399 61284";
- var W=1500,H=1000,c=document.getElementById("cf-canvas");c.width=W;c.height=H;var x=c.getContext("2d");
+ var W=1500,H=1061,c=document.getElementById("cf-canvas");c.width=W;c.height=H;var x=c.getContext("2d");
  x.fillStyle="#1f5c3a";x.fillRect(0,0,W,H);
  x.fillStyle="#fff6e3";x.fillRect(40,40,W-80,H-80);
  x.fillStyle="#1f5c3a";x.fillRect(40,40,W-80,170);
@@ -546,7 +550,7 @@ async function makePdf(mode){
  var doc=new JS({orientation:"portrait",unit:"mm",format:"a4"}),name;
  function cell(cols,rowsN,pad){var cellW=210/cols,cellH=297/rowsN;for(var r=0;r<rowsN;r++)for(var c=0;c<cols;c++){var x=c*cellW,y=r*cellH;var fp=fit(cellW-2*pad,cellH-2*pad);doc.addImage(img.data,fmt,x+(cellW-fp.w)/2,y+(cellH-fp.h)/2,fp.w,fp.h);}return{cellW:cellW,cellH:cellH};}
  function cutlines(cols,rowsN,cellW,cellH){doc.setDrawColor(170);doc.setLineWidth(0.2);if(doc.setLineDashPattern)doc.setLineDashPattern([2,2],0);for(var c=1;c<cols;c++)doc.line(c*cellW,0,c*cellW,297);for(var r=1;r<rowsN;r++)doc.line(0,r*cellH,210,r*cellH);}
- if(mode==="tophalf"){var m=8,f=fit(210-2*m,148-2*m);doc.addImage(img.data,fmt,(210-f.w)/2,m,f.w,f.h);doc.setDrawColor(200);if(doc.setLineDashPattern)doc.setLineDashPattern([2,2],0);doc.line(0,148.5,210,148.5);name="anagh_card_tophalf.pdf";}
+ if(mode==="tophalf"){doc.addImage(img.data,fmt,0,0,210,148.5);doc.setDrawColor(150);if(doc.setLineDashPattern)doc.setLineDashPattern([2,2],0);doc.line(0,148.5,210,148.5);name="anagh_card_tophalf.pdf";}
  else if(mode==="8"){var g=cell(2,4,3);cutlines(2,4,g.cellW,g.cellH);name="anagh_card_8up.pdf";}
  else{var g2=cell(2,2,4);cutlines(2,2,g2.cellW,g2.cellH);name="anagh_card_4up.pdf";}
  doc.save(name);msg.textContent="✅ "+name+" download ho gaya.";}
@@ -592,16 +596,25 @@ async function openOrder(id){
       +'<div class="bkrow tot"><div class="bknm">Total</div><div class="bkv">'+esc(ex.grandTotal||rupee(o.amount))+'</div></div>'
       +'</div>';
   }
+  const rpt=o.repeat_of?'<div class="rptbanner">🔁 <b>Repeat order</b> — isi buyer ka '+(o.repeat_count>1?o.repeat_count+' pehle ke order':'1 pehle ka order')+'. <a onclick="openOrder(\\''+esc(o.repeat_of)+'\\')">Pichhla #'+esc(o.repeat_of)+' kholo →</a></div>':'';
   sh.innerHTML='<button class="x" onclick="closeOrder()">&times;</button>'
     +'<h3>#'+esc(o.id)+'</h3><div class="sub" style="margin-bottom:12px">'+esc(d.customer||o.customer||"")+'</div>'
+    +rpt
     +row("Status",o.status)+row("Payment",o.payment)+row("Courier",d.courier)+row("Order date",fmtISO(d.date))
     +prods
     +(d.note?row("Note",d.note):"")
     +(addr?'<div style="font-size:12px;font-weight:700;color:#7B7168;margin:14px 0 2px;text-transform:uppercase;letter-spacing:.5px">Delivery address</div><div class="addr">'+addr+'</div>':'')
     +(links?'<div style="margin-top:6px">'+links+'</div>':'');
 }
-let tTimer;function toast(title,body,order){const el=document.getElementById("toast");document.getElementById("tT").textContent=title;
-document.getElementById("tB").textContent=body||"";el.className="toast show"+(order?" order":"");clearTimeout(tTimer);tTimer=setTimeout(()=>el.className="toast",9000);
+let tTimer,_toastBound;
+function dismissToast(){const el=document.getElementById("toast");if(!el)return;clearTimeout(tTimer);el.style.transition="transform .22s ease,opacity .22s ease";el.style.transform="translateX(-50%) translateY(-140%)";el.style.opacity="0";setTimeout(function(){el.className="toast";el.style.transition="";el.style.transform="";el.style.opacity="";},230);}
+function bindToast(el){if(_toastBound)return;_toastBound=1;var sx=0,sy=0,dx=0,dy=0,drag=false;
+ el.addEventListener("pointerdown",function(e){drag=true;sx=e.clientX;sy=e.clientY;dx=0;dy=0;el.style.transition="none";try{el.setPointerCapture(e.pointerId);}catch(_){}} );
+ el.addEventListener("pointermove",function(e){if(!drag)return;dx=e.clientX-sx;dy=e.clientY-sy;var up=Math.min(0,dy);el.style.transform="translateX(calc(-50% + "+dx+"px)) translateY("+up+"px)";el.style.opacity=String(Math.max(0,1-Math.max(Math.abs(dx),Math.abs(up))/160));});
+ var end=function(){if(!drag)return;drag=false;if(dy<-40||Math.abs(dx)>90||(Math.abs(dx)<6&&Math.abs(dy)<6)){dismissToast();}else{el.style.transition="transform .2s ease,opacity .2s ease";el.style.transform="translateX(-50%) translateY(0)";el.style.opacity="1";}};
+ el.addEventListener("pointerup",end);el.addEventListener("pointercancel",end);}
+function toast(title,body,order){var el=document.getElementById("toast");document.getElementById("tT").textContent=title;
+document.getElementById("tB").textContent=body||"";el.style.transition="";el.style.transform="";el.style.opacity="";el.className="toast show"+(order?" order":"");bindToast(el);clearTimeout(tTimer);tTimer=setTimeout(function(){dismissToast();},9000);
 order?chaChing():ding();}
 function u8(b){const p="=".repeat((4-b.length%4)%4);const s=atob((b+p).replace(/-/g,"+").replace(/_/g,"/"));return Uint8Array.from(s,c=>c.charCodeAt(0));}
 const isIOS=/iphone|ipad|ipod/i.test(navigator.userAgent);
@@ -950,18 +963,19 @@ export function dashboardPage(d, env, lang) {
     tl += `<li class="ev"><time>${fmtTime(e.ts)}</time><span class="dot ${esc(e.type)}"></span><span>${esc(e.title)}</span></li>`;
   }
 
-  const rows = d.orders.map((o) => `<tr class="orow" data-st="${esc(o.status)}" onclick="openOrder('${esc(o.id)}')">
-      <td><b>#${esc(o.id)}</b><div class="sub">${esc(o.customer || "")}${o.city ? ", " + esc(o.city) : ""}${o.placed_at && !/^\d{4}-/.test(o.placed_at) ? " · " + esc(o.placed_at) : ""}</div></td>
+  const rows = d.orders.map((o) => `<tr class="orow" data-st="${esc(o.status)}" data-rep="${o.repeat_of ? "1" : "0"}" onclick="openOrder('${esc(o.id)}')">
+      <td><b>#${esc(o.id)}</b>${o.repeat_of ? ` <span class="rptag" onclick="event.stopPropagation();openOrder('${esc(o.repeat_of)}')" title="Pehle ka order #${esc(o.repeat_of)} kholo">🔁 Repeat</span>` : ""}<div class="sub">${esc(o.customer || "")}${o.city ? ", " + esc(o.city) : ""}${o.placed_at && !/^\d{4}-/.test(o.placed_at) ? " · " + esc(o.placed_at) : ""}</div></td>
       <td><span class="tag t-${statusTone(o.status)}">${esc(o.status)}</span>${o.payment ? `<div class="sub" style="margin-top:4px">${esc(o.payment)}</div>` : ""}</td>
       <td class="n">${o.amount != null ? "₹" + Number(o.amount).toLocaleString("en-IN") : "–"}</td>
       <td class="n hide-sm sub">${esc(ago(o.updated_at, d.now))}</td></tr>`).join("");
+  const repeatN = d.orders.filter((o) => o.repeat_of).length;
 
   // filters: Confirmed/new pinned first (always, even 0) so new orders are easy to check, then statuses present
   const present = [...new Set(d.orders.map((o) => o.status).filter(Boolean))];
   const rest = present.filter((s) => !/^confirmed$/i.test(s))
     .sort((a, b) => order.indexOf(statusTone(a)) - order.indexOf(statusTone(b)));
   const stSet = ["Confirmed", ...rest];
-  const filters = `<div class="filters"><span class="fchip on" data-f="" onclick="filterOrders(this,'')">${t("filterAll")} ${d.orders.length}</span>${stSet.map((s) => {
+  const filters = `<div class="filters"><span class="fchip on" data-f="" onclick="filterOrders(this,'')">${t("filterAll")} ${d.orders.length}</span>${repeatN ? `<span class="fchip frep" data-f="__repeat__" onclick="filterOrders(this,'__repeat__')">🔁 Repeat ${repeatN}</span>` : ""}${stSet.map((s) => {
     const n = d.orders.filter((o) => o.status === s).length;
     const isNew = /^confirmed$/i.test(s);
     return `<span class="fchip${isNew ? " fnew" : ""}" data-f="${esc(s)}" onclick="filterOrders(this,'${esc(s)}')">${isNew ? "🆕 " : ""}${esc(s)} ${n}</span>`;
