@@ -161,6 +161,17 @@ footer{margin-top:28px;display:flex;gap:10px;flex-wrap:wrap;justify-content:flex
 .rptbanner{background:#f3eefc;border:1px solid #e0d2f7;border-radius:11px;padding:10px 12px;font-size:13px;color:#4a2f80;margin-bottom:12px}.rptbanner a{color:#7a4bd0;font-weight:800;cursor:pointer;white-space:nowrap}
 .rtotag{display:inline-block;font-size:11px;font-weight:800;color:#b4532a;background:#fcefe7;border:1px solid #f1ccb3;border-radius:7px;padding:1px 7px;margin-left:4px;cursor:pointer;vertical-align:middle}
 .rtobanner{background:#fcefe7;border:1px solid #f1ccb3;border-radius:11px;padding:10px 12px;font-size:13px;color:#8a3d1e;margin-bottom:12px}.rtobanner a{color:#b4532a;font-weight:800;cursor:pointer;white-space:nowrap}
+.swk{font:800 16px/1.2 var(--head,inherit);display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.snet{font-size:30px;font-weight:800;color:var(--ok,#1f7a3f);margin:4px 0 12px}
+.sbwrap{display:flex;flex-direction:column;gap:7px}
+.sbrow{display:grid;grid-template-columns:130px 1fr auto;align-items:center;gap:8px;font-size:12.5px}
+.sblab{color:var(--muted,#6b5d4d);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sbtrack{background:#efe7db;border-radius:6px;height:12px;overflow:hidden}
+.sbfill{height:100%;border-radius:6px}.sbfill.g{background:#4a9e6a}.sbfill.r{background:#d98a5a}.sbfill.n{background:#2d6cdf}.sbfill.p{background:#9a86c7}
+.sbval{font-weight:700;white-space:nowrap;font-variant-numeric:tabular-nums}
+.pill{font-size:10px;font-weight:800;padding:2px 7px;border-radius:6px;letter-spacing:.3px}
+.pill.exact{background:#e3f3e9;color:#1f7a3f}.pill.proj{background:#f3eefc;color:#7a4bd0}
+@media(max-width:620px){.sbrow{grid-template-columns:104px 1fr auto}}
 .scrolllist{max-height:68vh;overflow:auto;margin:0 -8px}
 .lead{list-style:none;margin:0;padding:0}
 .lead li{display:grid;grid-template-columns:26px 1fr auto;gap:10px;padding:11px 2px;border-bottom:1px solid var(--line);align-items:center}
@@ -407,7 +418,7 @@ function fmtISO(s){if(!s)return"";var m=/(\\d{4})-(\\d{2})-(\\d{2})T(\\d{2}):(\\
 function toggleMenu(open){var m=document.getElementById("menu");if(m)m.classList[open?"add":"remove"]("show");}
 function showSec(s){document.querySelectorAll(".sec").forEach(function(e){e.classList.toggle("on",e.id==="sec-"+s);});
   document.querySelectorAll(".menu .panel a").forEach(function(a){a.classList.toggle("on",a.dataset.sec===s);});
-  try{localStorage.setItem("kcsec",s);}catch(_){}toggleMenu(0);window.scrollTo(0,0);if(s==="cards"&&typeof loadAssetsForCards==="function")loadAssetsForCards();}
+  try{localStorage.setItem("kcsec",s);}catch(_){}toggleMenu(0);window.scrollTo(0,0);if(s==="cards"&&typeof loadAssetsForCards==="function")loadAssetsForCards();if(s==="settlement"&&typeof loadSettlement==="function")loadSettlement();}
 function filterOrders(el,st){document.querySelectorAll("#sec-orders .fchip").forEach(function(c){c.classList.toggle("on",c===el);});
   document.querySelectorAll("#obody tr").forEach(function(r){var show=!st||(st==="__repeat__"?r.dataset.rep==="1":r.dataset.st===st);r.style.display=show?"":"none";});}
 try{var _s=localStorage.getItem("kcsec");if(_s&&document.getElementById("sec-"+_s))showSec(_s);}catch(_){}
@@ -556,6 +567,66 @@ async function makePdf(mode){
  else if(mode==="8"){var g=cell(2,4,3);cutlines(2,4,g.cellW,g.cellH);name="anagh_card_8up.pdf";}
  else{var g2=cell(2,2,4);cutlines(2,2,g2.cellW,g2.cellH);name="anagh_card_4up.pdf";}
  doc.save(name);msg.textContent="✅ "+name+" download ho gaya.";}
+
+/* ===== Settlement / Payout (A+B+C) ===== */
+var MON=["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
+function dmy(ms){var d=new Date(ms+5.5*3600e3);return d.getUTCDate()+" "+MON[d.getUTCMonth()];}
+function rup(v){return "₹"+Math.round(Number(v)||0).toLocaleString("en-IN");}
+async function loadSettlement(){var el=document.getElementById("settleBody");if(!el)return;if(window._settleLoaded&&!window._settleDirty){return;}
+ try{var r=await fetch("/api/settlement");var d=await r.json();window._settleLoaded=true;window._settleDirty=false;renderSettlement(d);}catch(e){el.innerHTML='<div class="card"><div class="sub">Settlement load nahi hua. Dobara try karo.</div></div>';}}
+function bar(label,val,max,cls){var w=max>0?Math.max(2,Math.round(Math.abs(val)/max*100)):0;return '<div class="sbrow"><div class="sblab">'+label+'</div><div class="sbtrack"><div class="sbfill '+(cls||"")+'" style="width:'+w+'%"></div></div><div class="sbval">'+(val<0?"−":"")+rup(Math.abs(val))+'</div></div>';}
+function renderSettlement(d){var el=document.getElementById("settleBody");
+ var up='<div class="card"><div class="cbh">📄 Exact figures — Kirana monthly report Excel upload</div><div class="sub" style="margin-bottom:8px">Kirana → Finance & Payouts → Reports → Monthly report (Excel) download karke yahan daalo. Exact commission/shipping/COD/penalty/settlement aa jaayega. (Phone me bhi chalega.)</div><label class="btn mini">⬆️ Excel upload<input type="file" accept=".xlsx,.xls" onchange="uploadFinExcel(this)" style="display:none"></label> <button class="btn mini ghost" onclick="clearFin()">Clear</button> <span class="sub" id="finmsg"></span></div>';
+ if(!d||!d.weeks||!d.weeks.length){el.innerHTML='<div class="card"><div class="sub">Abhi koi delivered order nahi mila jiska settlement bane. Jaise delivered orders aayenge, yahan week-wise payout dikhega.</div></div>'+up;return;}
+ var weeks=d.weeks;var top=weeks[0];
+ var maxNet=Math.max.apply(null,weeks.map(function(w){return Math.abs(w.net)||0;}).concat([1]));
+ // latest week breakup (waterfall)
+ var mx=top.gross||1;
+ var tag=top.exact&&top.hasPayout?'<span class="pill exact">EXACT</span>':'<span class="pill proj">PROJECTED</span>';
+ var head='<div class="card"><div class="swk">'+dmy(top.weekStart)+' – '+dmy(top.weekEnd)+' '+tag+'</div><div class="sub" style="margin:2px 0 10px">'+top.orders+' delivered order · payout '+dmy(top.payDate)+(top.utr?' · UTR '+esc(top.utr):'')+'</div>'
+  +'<div class="snet">'+rup(top.net)+'<span class="sub" style="font-weight:600"> net payout'+(top.exact&&top.hasPayout?'':' (projected)')+'</span></div>'
+  +'<div class="sbwrap">'
+  +bar("Gross (delivered)",top.gross,mx,"g")
+  +bar("− Commission",-top.roundComm,mx,"r")
+  +bar("− Shipping",-top.roundShip,mx,"r")
+  +bar("− COD fee",-top.roundCod,mx,"r")
+  +(top.roundPen?bar("− Late penalty",-top.roundPen,mx,"r"):"")
+  +(top.roundReb?bar("+ Early rebate",top.roundReb,mx,"g"):"")
+  +bar("− GST on fees (18%)",-top.roundGst,mx,"r")
+  +((top.tds||top.tcs)?bar("− TDS + TCS",-(Math.round(top.tds)+Math.round(top.tcs)),mx,"r"):"")
+  +(top.cancelFee?bar("− Cancellation fee",-top.cancelFee,mx,"r"):"")
+  +bar("= Net payout",top.net,mx,"n")
+  +'</div>'
+  +(!(top.exact&&top.hasPayout)?'<div class="sub" style="margin-top:8px">⚠️ Ye PROJECTED hai'+(d.learned?' (aapke uploaded data se calibrated — commission '+(d.commRate*100).toFixed(1)+'%, avg shipping '+rup(d.avgShip)+'/order)':' (rate-card se: commission 8%, avg shipping '+rup(d.avgShip)+'; TDS/TCS estimate)')+'. Exact tab aayega jab us week ka report/ledger upload ho.</div>':'')
+  +'</div>';
+ // weekly trend
+ var trend='<div class="card"><div class="cbh">Weekly net payout</div>'+weeks.slice(0,8).map(function(w){return bar(dmy(w.weekStart)+(w.exact&&w.hasPayout?'':' ·proj'),w.net,maxNet,w.exact&&w.hasPayout?"n":"p");}).join("")+'</div>';
+ // table of weeks
+ var rows=weeks.slice(0,12).map(function(w){return '<tr><td><b>'+dmy(w.weekStart)+'–'+dmy(w.weekEnd)+'</b><div class="sub">payout '+dmy(w.payDate)+'</div></td><td class="n">'+w.orders+'</td><td class="n">'+rup(w.gross)+'</td><td class="n">'+rup(w.net)+'</td><td>'+(w.exact&&w.hasPayout?'<span class="pill exact">exact</span>':'<span class="pill proj">proj</span>')+'</td></tr>';}).join("");
+ var tbl='<div class="card"><div class="cbh">Saare weeks</div><table class="otab"><thead><tr><th>Week</th><th class="n">Ord</th><th class="n">Gross</th><th class="n">Net</th><th></th></tr></thead><tbody>'+rows+'</tbody></table></div>';
+ el.innerHTML=head+trend+tbl+up;}
+function clearFin(){if(!confirm("Uploaded exact figures hata dein? (projection rahega)"))return;fetch("/api/settlement/clear",{method:"POST"}).then(function(){window._settleDirty=true;loadSettlement();});}
+function loadXLSX(){return new Promise(function(res,rej){if(window.XLSX){res();return;}var s=document.createElement("script");s.src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js";s.onload=res;s.onerror=rej;document.head.appendChild(s);});}
+function pick(row,keys){for(var i=0;i<keys.length;i++){for(var k in row){if(k&&k.toLowerCase().replace(/[^a-z0-9]/g,"").indexOf(keys[i])>=0)return row[k];}}return null;}
+async function uploadFinExcel(input){var f=input.files&&input.files[0];if(!f)return;var msg=document.getElementById("finmsg");msg.textContent="Parse ho raha…";
+ try{await loadXLSX();}catch(e){msg.textContent="⚠️ Excel library load nahi hui (net check).";return;}
+ var rd=new FileReader();rd.onload=async function(e){try{
+   var wb=XLSX.read(new Uint8Array(e.target.result),{type:"array"});var ws=wb.Sheets[wb.SheetNames[0]];
+   var aoa=XLSX.utils.sheet_to_json(ws,{header:1,defval:null});
+   var hi=-1;for(var i=0;i<aoa.length;i++){if((aoa[i]||[]).some(function(c){return String(c).toLowerCase().indexOf("order id")>=0;})){hi=i;break;}}
+   if(hi<0){msg.textContent="⚠️ Report ka format nahi pehchana (Order ID column nahi mila).";return;}
+   var hdr=aoa[hi].map(function(c){return String(c==null?"":c);});var out=[];
+   for(var r=hi+1;r<aoa.length;r++){var row={};var any=false;for(var c=0;c<hdr.length;c++){row[hdr[c]]=aoa[r][c];if(aoa[r][c]!=null)any=true;}if(!any)continue;
+     var oid=pick(row,["orderid"]);if(!oid)continue;
+     out.push({order_id:String(oid).trim(),closed_date:s2(pick(row,["closeddate"])),settle_status:s2(pick(row,["settlementstatus"])),settle_date:s2(pick(row,["settlementdate"])),payout_id:s2(pick(row,["payoutid"])),payout_date:s2(pick(row,["payoutdate"])),
+       final_amt:pick(row,["finalsettlement"]),invoice_val:pick(row,["invoicevalue"]),commission:pick(row,["commission"]),shipping:pick(row,["shippingcharge","shipping"]),cod_fee:pick(row,["codfee"]),late_penalty:pick(row,["lateshipmentpenalty","penalty"]),early_rebate:pick(row,["earlyshipmentrebate","rebate"]),gst_fees:pick(row,["gstonfees","gstonfee"]),rto:pick(row,["salereturn","rto"]),refund:pick(row,["refundtobuyer","refund"]),unfulfilled:pick(row,["unfulfilled"]),other_adj:pick(row,["otheradjust"]),weight_charged:pick(row,["chargedweight"]),zone:s2(pick(row,["zone"]))});
+   }
+   if(!out.length){msg.textContent="⚠️ Koi order row nahi mili.";return;}
+   var rr=await fetch("/api/settlement/upload",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({orders:out})});var jj=await rr.json();
+   msg.textContent="✅ "+(jj.orders||out.length)+" order upload hue. Exact figures aa gaye.";window._settleDirty=true;loadSettlement();
+ }catch(err){msg.textContent="⚠️ Parse fail: "+err.message;}};
+ rd.readAsArrayBuffer(f);input.value="";}
+function s2(v){return v==null?null:String(v).trim();}
 async function linkOld(btn){var r=sRow(btn),sel=r.querySelector(".in-link"),from=sel&&sel.value;
  if(!from){alert("Pehle purana product chuniye");return;}
  var nm=sel.options[sel.selectedIndex].text;
@@ -1016,7 +1087,7 @@ export function dashboardPage(d, env, lang) {
   </div>
   <div class="menu" id="menu"><div class="bg" onclick="toggleMenu(0)"></div><div class="panel">
     <div class="mh"><div class="mark" style="width:30px;height:30px;border-radius:8px;font-size:11px">KC</div><b>${t("menu")}</b></div>
-    ${menuA("home", "🏠", t("home"), true)}${menuA("orders", "📦", t("orders"))}${stockMenu}${menuA("insights", "📊", t("insights"))}${menuA("ratings", "⭐", t("ratings"))}${menuA("cards", "🎁", "Gift Cards")}${menuA("settings", "⚙️", t("settings"))}
+    ${menuA("home", "🏠", t("home"), true)}${menuA("orders", "📦", t("orders"))}${stockMenu}${menuA("insights", "📊", t("insights"))}${menuA("ratings", "⭐", t("ratings"))}${menuA("settlement", "💰", "Settlement")}${menuA("cards", "🎁", "Gift Cards")}${menuA("settings", "⚙️", t("settings"))}
   </div></div>
   <div class="wrap">
   ${d.queued ? `<div class="banner demo"><b>Check shuru ho gaya.</b> 1–2 min mein naya data aayega.</div><script>setTimeout(()=>location.href="/",90000)</script>` : ""}
@@ -1060,6 +1131,12 @@ export function dashboardPage(d, env, lang) {
   <div class="sec" id="sec-ratings">
     <h2 style="margin:0 0 14px">${t("ratings")}</h2>
     <div class="card">${ratingsView(d, t)}</div>
+  </div>
+
+  <div class="sec" id="sec-settlement">
+    <h2 style="margin:0 0 4px">💰 Settlement & Payout</h2>
+    <div class="sub" style="margin-bottom:14px">Har hafta Mon–Sun ke delivered orders ka paisa agle Thursday aata hai. Yahan iss hafte ka projected payout + poora breakup (commission, shipping, COD, GST, TDS/TCS) + charts. Exact figure ke liye Kirana ka monthly report Excel upload karo.</div>
+    <div id="settleBody"><div class="sub">Load ho raha…</div></div>
   </div>
 
   <div class="sec" id="sec-cards">
