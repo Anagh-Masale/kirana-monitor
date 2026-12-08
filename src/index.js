@@ -359,8 +359,10 @@ async function route(req, env) {
     const n = (await env.DB.prepare("SELECT COUNT(*) c FROM orders WHERE repeat_of IS NOT NULL").first())?.c || 0;
     return Response.json({ ok: true, repeat_orders: n });
   }
-  // SETTLEMENT (C projection + B exact merge) — live compute har request pe
+  // SETTLEMENT (C projection + B exact + A payout API merge) — live compute har request pe
   if (p === "/api/settlement") return Response.json(await computeSettlement(env));
+  // A: Kirana finance payouts API se exact weekly payout abhi sync karo (manual trigger; warna har ~2 ghante auto)
+  if (p === "/api/settlement/sync") { const r = await fetchFinance(env).catch((e) => ({ ok: false, reason: String(e) })); return Response.json(r); }
   // B: Kirana monthly report Excel client-side parse hoke yahan JSON rows aayenge → fin_orders upsert
   if (p === "/api/settlement/upload" && post) {
     await ensureInventory(env);
@@ -671,9 +673,10 @@ async function ensureInventory(env) {
     env.DB.prepare(`CREATE TABLE IF NOT EXISTS assets (slot TEXT PRIMARY KEY, mime TEXT, data TEXT, w INTEGER, h INTEGER, bytes INTEGER, updated_at INTEGER)`),
     // Finance: Kirana ke monthly report Excel se EXACT per-order charges (B). Settle hone par bharenge.
     env.DB.prepare(`CREATE TABLE IF NOT EXISTS fin_orders (order_id TEXT PRIMARY KEY, closed_date TEXT, settle_status TEXT, settle_date TEXT, payout_id TEXT, payout_date TEXT, final_amt REAL, invoice_val REAL, commission REAL, shipping REAL, cod_fee REAL, late_penalty REAL, early_rebate REAL, gst_fees REAL, rto REAL, refund REAL, unfulfilled REAL, other_adj REAL, weight_charged REAL, zone TEXT, updated_at INTEGER)`),
-    // Finance: payout-level ledger (TDS/TCS/cancellation) per week — Excel/ledger se ya manual
-    env.DB.prepare(`CREATE TABLE IF NOT EXISTS fin_payouts (week_start TEXT PRIMARY KEY, settlement REAL, tds REAL, tcs REAL, cancel_fee REAL, other REAL, net_paid REAL, pay_date TEXT, utr TEXT, updated_at INTEGER)`),
+    // Finance: payout-level (TDS/TCS/cancellation) per week — Kirana payouts API (A) / Excel / manual
+    env.DB.prepare(`CREATE TABLE IF NOT EXISTS fin_payouts (week_start TEXT PRIMARY KEY, settlement REAL, tds REAL, tcs REAL, cancel_fee REAL, other REAL, net_paid REAL, pay_date TEXT, utr TEXT, order_count INTEGER, acct TEXT, status TEXT, updated_at INTEGER)`),
   ]);
+  for (const col of ["order_count INTEGER", "acct TEXT", "status TEXT"]) { await env.DB.prepare(`ALTER TABLE fin_payouts ADD COLUMN ${col}`).run().catch(() => {}); }
   for (const col of ["per_bundle INTEGER DEFAULT 0", "portal_oos INTEGER DEFAULT 0", "portal_seen INTEGER DEFAULT 0", "parent_item_id TEXT", "is_combo INTEGER DEFAULT 0"]) {
     await env.DB.prepare(`ALTER TABLE inventory ADD COLUMN ${col}`).run().catch(() => {});
   }
@@ -1426,8 +1429,8 @@ function buildBotContext(d) {
   const settle = d.settlement;
   if (settle && settle.weeks && settle.weeks.length) {
     const fmtW = (w) => { const s = new Date(w.weekStart + 5.5 * 3600e3), e = new Date(w.weekEnd + 5.5 * 3600e3), p = new Date(w.payDate + 5.5 * 3600e3); const dd = (x) => x.getUTCDate() + " " + ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][x.getUTCMonth()]; return `${dd(s)}–${dd(e)} (payout ${dd(p)})`; };
-    const tag = (w) => w.exact && w.hasPayout ? "EXACT" : "PROJECTED";
-    L.push(`- SETTLEMENT/PAYOUT (har hafta Mon–Sun delivered ka agle Thursday milta hai): ` + settle.weeks.slice(0, 3).map((w) => `${fmtW(w)} → ${w.orders} delivered, gross ${rupee(w.gross)}, commission ${rupee(w.roundComm)}, shipping ${rupee(w.roundShip)}, COD fee ${rupee(w.roundCod)}, GST-on-fees ${rupee(w.roundGst)}${w.tds || w.tcs ? `, TDS+TCS ${rupee(w.tds + w.tcs)}` : ""} → NET ${rupee(w.net)} [${tag(w)}]`).join(" ; ") + `. ${settle.learned ? "Projection uploaded data se calibrated." : "Projection rate-card se (commission 8%, shipping avg); exact tab aayega jab Excel/ledger upload ho."}`);
+    const tag = (w) => w.hasPayout ? (w.breakdownExact ? "EXACT" : "EXACT-net") : "PROJECTED";
+    L.push(`- SETTLEMENT/PAYOUT (har hafta Mon–Sun delivered ka agle Thursday milta hai; A=Kirana API se exact): ` + settle.weeks.slice(0, 4).map((w) => `${fmtW(w)} → ${w.orders} order, settlement ${rupee(w.roundSettle)}${w.tds || w.tcs ? `, −TDS ${rupee(w.tds)} −TCS ${rupee(w.tcs)}` : ""}${w.cancelFee ? ` −cancel ${rupee(w.cancelFee)}` : ""} → NET ${rupee(w.net)}${w.utr ? ` (UTR ${w.utr})` : ""} [${tag(w)}]`).join(" ; ") + `. PROJECTED week abhi settle nahi hua; EXACT Kirana payout API se. ${settle.learned ? "Projection uploaded data se calibrated." : ""}`);
   }
 
   const inv = (d.inventory?.rows || []);
@@ -1918,22 +1921,64 @@ async function computeSettlement(env) {
       w.gross += inv; w.commission += comm; w.shipping += ship; w.cod += cod; w.gstFees += gst; w.settlement += net;
     }
   }
+  // payout wale weeks jo delivered-grouping me nahi aaye (date mismatch) — unko bhi add karo
+  for (const key in pay) if (!wk[key]) wk[key] = { key, orders: 0, gross: 0, commission: 0, shipping: 0, cod: 0, gstFees: 0, penalty: 0, rebate: 0, settlement: 0, exactOrders: 0 };
   const weeks = Object.values(wk).map((w) => {
     const ms = keyToMs(w.key); const sun = ms + 6 * 864e5; const payDate = ms + 10 * 864e5;
     const p = pay[w.key];
-    const exact = w.exactOrders === w.orders && w.orders > 0;
-    const tds = p ? (p.tds || 0) : w.settlement * (tdsTcsRate * 0.25); // TDS chhota (~0.1%)
-    const tcs = p ? (p.tcs || 0) : w.settlement * (tdsTcsRate * 0.75);
-    const cancelFee = p ? (p.cancel_fee || 0) : 0;
-    const net = p && p.net_paid != null ? p.net_paid : w.settlement - tds - tcs - cancelFee;
+    const breakdownExact = w.orders > 0 && w.exactOrders === w.orders; // per-order commission/shipping split known (B)
+    // settlement + deductions: payout (A) se EXACT, warna projection
+    const settlement = p ? nz(p.settlement) : w.settlement;
+    const tds = p ? nz(p.tds) : w.settlement * (tdsTcsRate * 0.25);
+    const tcs = p ? nz(p.tcs) : w.settlement * (tdsTcsRate * 0.75);
+    const cancelFee = p ? nz(p.cancel_fee) : 0;
+    const other = p ? nz(p.other) : 0;
+    const net = p ? (p.net_paid != null ? nz(p.net_paid) : settlement - tds - tcs - cancelFee - other) : settlement - tds - tcs - cancelFee;
+    const orders = p && p.order_count ? p.order_count : w.orders;
     return {
-      ...w, weekStart: ms, weekEnd: sun, payDate, tds, tcs, cancelFee, net,
-      exact, hasPayout: !!p, utr: p ? p.utr : null,
+      key: w.key, weekStart: ms, weekEnd: sun, payDate, orders, settlement, tds, tcs, cancelFee, other, net,
+      gross: w.gross, commission: w.commission, shipping: w.shipping, cod: w.cod, gstFees: w.gstFees,
+      hasPayout: !!p, breakdownExact, utr: p ? p.utr : null, acct: p ? p.acct : null, status: p ? p.status : null,
       roundComm: Math.round(w.commission), roundShip: Math.round(w.shipping), roundCod: Math.round(w.cod),
-      roundGst: Math.round(w.gstFees), roundPen: Math.round(w.penalty), roundReb: Math.round(w.rebate),
+      roundGst: Math.round(w.gstFees), roundPen: Math.round(w.penalty), roundReb: Math.round(w.rebate), roundSettle: Math.round(settlement),
     };
   }).sort((a, b) => b.weekStart - a.weekStart);
   return { weeks, learned, commRate, avgShip, now: Date.now() };
+}
+
+// A: Kirana finance payouts API se EXACT weekly payout pull karke fin_payouts me daalo (worker ki apni cookie se)
+async function fetchFinance(env) {
+  let cookie = (await getSetting(env, "GW_COOKIE")) || cookieHeaderFromState(await getSetting(env, "KC_STATE"));
+  if (!cookie) return { ok: false, reason: "no-cookie" };
+  const base = env.GW_BASE || "https://gateway.kirana.club";
+  const now = Date.now();
+  const from = new Date(now - 120 * 864e5 + IST_OFF).toISOString().slice(0, 10);
+  const to = new Date(now + 864e5 + IST_OFF).toISOString().slice(0, 10);
+  let res, text;
+  try {
+    res = await fetch(`${base}/dlg/auth/v1/b2b/seller/finance/payouts?from=${from}&to=${to}&limit=200`, {
+      headers: { ...GW_HEADERS, cookie },
+    });
+    text = await res.text();
+  } catch (e) { return { ok: false, reason: "fetch" }; }
+  const setC = typeof res.headers.getSetCookie === "function" ? res.headers.getSetCookie() : res.headers.get("set-cookie") ? [res.headers.get("set-cookie")] : [];
+  if (setC.length) { cookie = mergeSetCookies(cookie, setC); await setSetting(env, "GW_COOKIE", cookie); }
+  let j = null; try { j = JSON.parse(text); } catch (_) {}
+  if (!j || j.status !== "OK" || !j.data || !Array.isArray(j.data.payouts)) return { ok: false, reason: "bad-response", httpStatus: res.status };
+  const st = []; let n = 0;
+  for (const p of j.data.payouts) {
+    const key = String(p.week_start || "").trim(); if (!key) continue;
+    const adj = p.adjustments || [];
+    const sumCat = (re) => adj.filter((a) => re.test(String(a.category || a.label || ""))).reduce((s, a) => s + Math.abs(nz(a.amount)), 0);
+    const tds = sumCat(/tds/i), tcs = sumCat(/tcs/i), cancel = sumCat(/cancel/i);
+    const other = Math.max(0, Math.abs(nz(p.adjustments_amount)) - tds - tcs - cancel);
+    st.push(env.DB.prepare(`INSERT OR REPLACE INTO fin_payouts(week_start,settlement,tds,tcs,cancel_fee,other,net_paid,pay_date,utr,order_count,acct,status,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+      .bind(key, nz(p.settlement_amount), tds, tcs, cancel, other, nz(p.amount != null ? p.amount : p.paid_amount), p.transferred_on || p.settlement_date || null, p.utr || null, Math.round(nz(p.order_count)) || 0, p.account_last4 ? "••••" + p.account_last4 : null, p.status || null, now));
+    n++;
+  }
+  for (let i = 0; i < st.length; i += 50) await env.DB.batch(st.slice(i, i + 50));
+  await setSetting(env, "fin_sync_ts", String(now));
+  return { ok: true, weeks: n };
 }
 
 async function cronTick(env) {
@@ -1971,6 +2016,8 @@ async function cronTick(env) {
   await syncPortalStatus(env).catch(() => {});
   // purane orders ka status refresh + backfill + repeat compute — har ~2 ghante (cron halka rahe)
   if (now - Number((await getSetting(env, "order_sweep_ts")) || 0) > 110 * 60000) await sweepOrdersWide(env).catch(() => {});
+  // Kirana finance payouts (A) — har ~2 ghante exact weekly payout pull
+  if (now - Number((await getSetting(env, "fin_sync_ts")) || 0) > 110 * 60000) await fetchFinance(env).catch(() => {});
   await enrichOrderItems(env, 10).catch(() => {});
   await maybeSendLowDigest(env).catch(() => {});
   await dispatch(env);

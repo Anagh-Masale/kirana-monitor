@@ -576,35 +576,34 @@ async function loadSettlement(){var el=document.getElementById("settleBody");if(
  try{var r=await fetch("/api/settlement");var d=await r.json();window._settleLoaded=true;window._settleDirty=false;renderSettlement(d);}catch(e){el.innerHTML='<div class="card"><div class="sub">Settlement load nahi hua. Dobara try karo.</div></div>';}}
 function bar(label,val,max,cls){var w=max>0?Math.max(2,Math.round(Math.abs(val)/max*100)):0;return '<div class="sbrow"><div class="sblab">'+label+'</div><div class="sbtrack"><div class="sbfill '+(cls||"")+'" style="width:'+w+'%"></div></div><div class="sbval">'+(val<0?"−":"")+rup(Math.abs(val))+'</div></div>';}
 function renderSettlement(d){var el=document.getElementById("settleBody");
- var up='<div class="card"><div class="cbh">📄 Exact figures — Kirana monthly report Excel upload</div><div class="sub" style="margin-bottom:8px">Kirana → Finance & Payouts → Reports → Monthly report (Excel) download karke yahan daalo. Exact commission/shipping/COD/penalty/settlement aa jaayega. (Phone me bhi chalega.)</div><label class="btn mini">⬆️ Excel upload<input type="file" accept=".xlsx,.xls" onchange="uploadFinExcel(this)" style="display:none"></label> <button class="btn mini ghost" onclick="clearFin()">Clear</button> <span class="sub" id="finmsg"></span></div>';
- if(!d||!d.weeks||!d.weeks.length){el.innerHTML='<div class="card"><div class="sub">Abhi koi delivered order nahi mila jiska settlement bane. Jaise delivered orders aayenge, yahan week-wise payout dikhega.</div></div>'+up;return;}
- var weeks=d.weeks;var top=weeks[0];
+ var sync='<div class="card" style="display:flex;align-items:center;gap:10px;flex-wrap:wrap"><button class="btn mini" onclick="syncFin(this)">🔄 Kirana se sync (exact payout)</button><span class="sub" id="finsyncmsg">Settled weeks Kirana API se exact aate hain; current week projection.</span></div>';
+ var up='<div class="card"><div class="cbh">📄 Per-order breakup — Kirana statement/report Excel upload (optional)</div><div class="sub" style="margin-bottom:8px">Net payout to Kirana se exact aata hai. Har order ka commission/shipping/COD split chahiye to Finance → Reports → Monthly report (ya payout ka statement) Excel yahan daalo. (Phone me bhi chalega.)</div><label class="btn mini">⬆️ Excel upload<input type="file" accept=".xlsx,.xls" onchange="uploadFinExcel(this)" style="display:none"></label> <button class="btn mini ghost" onclick="clearFin()">Clear</button> <span class="sub" id="finmsg"></span></div>';
+ if(!d||!d.weeks||!d.weeks.length){el.innerHTML=sync+'<div class="card"><div class="sub">Abhi koi settlement data nahi. "Kirana se sync" dabao ya delivered orders aane do — week-wise payout yahan dikhega.</div></div>'+up;return;}
+ var weeks=d.weeks;window._SD=d;
  var maxNet=Math.max.apply(null,weeks.map(function(w){return Math.abs(w.net)||0;}).concat([1]));
- // latest week breakup (waterfall)
- var mx=top.gross||1;
- var tag=top.exact&&top.hasPayout?'<span class="pill exact">EXACT</span>':'<span class="pill proj">PROJECTED</span>';
- var head='<div class="card"><div class="swk">'+dmy(top.weekStart)+' – '+dmy(top.weekEnd)+' '+tag+'</div><div class="sub" style="margin:2px 0 10px">'+top.orders+' delivered order · payout '+dmy(top.payDate)+(top.utr?' · UTR '+esc(top.utr):'')+'</div>'
-  +'<div class="snet">'+rup(top.net)+'<span class="sub" style="font-weight:600"> net payout'+(top.exact&&top.hasPayout?'':' (projected)')+'</span></div>'
-  +'<div class="sbwrap">'
-  +bar("Gross (delivered)",top.gross,mx,"g")
-  +bar("− Commission",-top.roundComm,mx,"r")
-  +bar("− Shipping",-top.roundShip,mx,"r")
-  +bar("− COD fee",-top.roundCod,mx,"r")
-  +(top.roundPen?bar("− Late penalty",-top.roundPen,mx,"r"):"")
-  +(top.roundReb?bar("+ Early rebate",top.roundReb,mx,"g"):"")
-  +bar("− GST on fees (18%)",-top.roundGst,mx,"r")
-  +((top.tds||top.tcs)?bar("− TDS + TCS",-(Math.round(top.tds)+Math.round(top.tcs)),mx,"r"):"")
-  +(top.cancelFee?bar("− Cancellation fee",-top.cancelFee,mx,"r"):"")
-  +bar("= Net payout",top.net,mx,"n")
-  +'</div>'
-  +(!(top.exact&&top.hasPayout)?'<div class="sub" style="margin-top:8px">⚠️ Ye PROJECTED hai'+(d.learned?' (aapke uploaded data se calibrated — commission '+(d.commRate*100).toFixed(1)+'%, avg shipping '+rup(d.avgShip)+'/order)':' (rate-card se: commission 8%, avg shipping '+rup(d.avgShip)+'; TDS/TCS estimate)')+'. Exact tab aayega jab us week ka report/ledger upload ho.</div>':'')
-  +'</div>';
- // weekly trend
- var trend='<div class="card"><div class="cbh">Weekly net payout</div>'+weeks.slice(0,8).map(function(w){return bar(dmy(w.weekStart)+(w.exact&&w.hasPayout?'':' ·proj'),w.net,maxNet,w.exact&&w.hasPayout?"n":"p");}).join("")+'</div>';
- // table of weeks
- var rows=weeks.slice(0,12).map(function(w){return '<tr><td><b>'+dmy(w.weekStart)+'–'+dmy(w.weekEnd)+'</b><div class="sub">payout '+dmy(w.payDate)+'</div></td><td class="n">'+w.orders+'</td><td class="n">'+rup(w.gross)+'</td><td class="n">'+rup(w.net)+'</td><td>'+(w.exact&&w.hasPayout?'<span class="pill exact">exact</span>':'<span class="pill proj">proj</span>')+'</td></tr>';}).join("");
- var tbl='<div class="card"><div class="cbh">Saare weeks</div><table class="otab"><thead><tr><th>Week</th><th class="n">Ord</th><th class="n">Gross</th><th class="n">Net</th><th></th></tr></thead><tbody>'+rows+'</tbody></table></div>';
- el.innerHTML=head+trend+tbl+up;}
+ var trend='<div class="card"><div class="cbh">Weekly net payout</div>'+weeks.slice(0,8).map(function(w){return bar(dmy(w.weekStart)+(w.hasPayout?'':' ·proj'),w.net,maxNet,w.hasPayout?"n":"p");}).join("")+'</div>';
+ var rows=weeks.slice(0,12).map(function(w,i){return '<tr style="cursor:pointer" onclick="focusWeek('+i+')"><td><b>'+dmy(w.weekStart)+'–'+dmy(w.weekEnd)+'</b><div class="sub">payout '+dmy(w.payDate)+'</div></td><td class="n">'+w.orders+'</td><td class="n">'+rup(w.settlement)+'</td><td class="n">'+rup(w.net)+'</td><td>'+(w.hasPayout?'<span class="pill exact">exact</span>':'<span class="pill proj">proj</span>')+'</td></tr>';}).join("");
+ var tbl='<div class="card"><div class="cbh">Saare weeks (tap karo breakup ke liye)</div><table class="otab"><thead><tr><th>Week</th><th class="n">Ord</th><th class="n">Settle</th><th class="n">Net</th><th></th></tr></thead><tbody>'+rows+'</tbody></table></div>';
+ el.innerHTML=sync+'<div id="settleHead">'+settleCard(weeks[0],d)+'</div>'+trend+tbl+up;}
+function settleCard(top,d){
+ var showB=top.breakdownExact||!top.hasPayout;
+ var mx=(showB?(top.gross||top.settlement):top.settlement)||1;
+ var tag=top.hasPayout?'<span class="pill exact">EXACT</span>':'<span class="pill proj">PROJECTED</span>';
+ var wf='<div class="sbwrap">';
+ if(showB){wf+=bar("Gross (delivered)",top.gross,mx,"g")
+  +bar("− Commission",-top.roundComm,mx,"r")+bar("− Shipping",-top.roundShip,mx,"r")+bar("− COD fee",-top.roundCod,mx,"r")
+  +(top.roundPen?bar("− Late penalty",-top.roundPen,mx,"r"):"")+(top.roundReb?bar("+ Early rebate",top.roundReb,mx,"g"):"")
+  +bar("− GST on fees (18%)",-top.roundGst,mx,"r")+bar("= Settlement",top.roundSettle,mx,"g");}
+ else{wf+=bar("Settlement",top.roundSettle,mx,"g");}
+ wf+=(top.tds?bar("− TDS",-Math.round(top.tds),mx,"r"):"")+(top.tcs?bar("− TCS",-Math.round(top.tcs),mx,"r"):"")
+  +(top.cancelFee?bar("− Cancellation fee",-Math.round(top.cancelFee),mx,"r"):"")+(top.other?bar("− Other",-Math.round(top.other),mx,"r"):"")
+  +bar("= Net payout",top.net,mx,"n")+'</div>';
+ var note=!top.hasPayout?'<div class="sub" style="margin-top:8px">⚠️ Ye PROJECTED hai (abhi settle nahi hua)'+(d.learned?' — aapke data se calibrated (commission '+(d.commRate*100).toFixed(1)+'%, avg shipping '+rup(d.avgShip)+'/order)':' — rate-card se (commission 8%, avg shipping '+rup(d.avgShip)+', TDS/TCS estimate)')+'. Settle hote hi Kirana API se EXACT ho jaayega.</div>'
+   :(!top.breakdownExact?'<div class="sub" style="margin-top:8px">✅ Net payout EXACT hai (Kirana se). Per-order commission/shipping split ke liye is week ka statement/report Excel upload karo.</div>':'<div class="sub" style="margin-top:8px">✅ EXACT — full breakup.</div>');
+ return '<div class="card"><div class="swk">'+dmy(top.weekStart)+' – '+dmy(top.weekEnd)+' '+tag+'</div><div class="sub" style="margin:2px 0 10px">'+top.orders+' order · payout '+dmy(top.payDate)+(top.status?' · '+esc(top.status):'')+(top.acct?' · '+esc(top.acct):'')+(top.utr?' · UTR '+esc(top.utr):'')+'</div>'
+  +'<div class="snet">'+rup(top.net)+'<span class="sub" style="font-weight:600"> net payout'+(top.hasPayout?'':' (projected)')+'</span></div>'+wf+note+'</div>';}
+function focusWeek(i){var d=window._SD;if(!d||!d.weeks[i])return;var h=document.getElementById("settleHead");if(h){h.innerHTML=settleCard(d.weeks[i],d);h.scrollIntoView({behavior:"smooth",block:"start"});}}
+async function syncFin(b){var m=document.getElementById("finsyncmsg");if(m)m.textContent="Kirana se sync ho raha…";try{var r=await fetch("/api/settlement/sync");var j=await r.json();if(j.ok){if(m)m.textContent="✅ "+(j.weeks||0)+" week sync hue.";window._settleDirty=true;loadSettlement();}else{if(m)m.textContent="⚠️ Sync fail ("+(j.reason||"error")+"). Token refresh ho to dobara try karo.";}}catch(e){if(m)m.textContent="⚠️ Sync fail.";}}
 function clearFin(){if(!confirm("Uploaded exact figures hata dein? (projection rahega)"))return;fetch("/api/settlement/clear",{method:"POST"}).then(function(){window._settleDirty=true;loadSettlement();});}
 function loadXLSX(){return new Promise(function(res,rej){if(window.XLSX){res();return;}var s=document.createElement("script");s.src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js";s.onload=res;s.onerror=rej;document.head.appendChild(s);});}
 function pick(row,keys){for(var i=0;i<keys.length;i++){for(var k in row){if(k&&k.toLowerCase().replace(/[^a-z0-9]/g,"").indexOf(keys[i])>=0)return row[k];}}return null;}
