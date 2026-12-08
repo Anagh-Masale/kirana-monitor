@@ -182,7 +182,7 @@ async function route(req, env) {
     const id = url.searchParams.get("id");
     if (!id) return new Response("no id", { status: 400 });
     await ensureDetailCol(env);
-    const row = await env.DB.prepare("SELECT id,status,amount,customer,city,payment,placed_at,history,detail,repeat_of FROM orders WHERE id=?").bind(id).first();
+    const row = await env.DB.prepare("SELECT id,status,amount,customer,city,payment,placed_at,history,detail,repeat_of,prior_rto FROM orders WHERE id=?").bind(id).first();
     if (!row) return Response.json({ error: "not-found" });
     let extra = null;
     try { extra = await fetchOrderExtra(env, id); } catch (_) {}
@@ -196,7 +196,7 @@ async function route(req, env) {
     }
     return Response.json({
       id: row.id, status: row.status, amount: row.amount, customer: row.customer, city: row.city,
-      payment: row.payment, placed_at: row.placed_at, repeat_of: row.repeat_of || null, repeat_count: repeatCount,
+      payment: row.payment, placed_at: row.placed_at, repeat_of: row.repeat_of || null, repeat_count: repeatCount, prior_rto: row.prior_rto || null,
       history: row.history ? JSON.parse(row.history) : [],
       detail: row.detail ? JSON.parse(row.detail) : null, extra,
     });
@@ -353,6 +353,12 @@ async function route(req, env) {
     return Response.json({ ok: true, found: r.added, updated: r.merged, removed: r.removed, total });
   }
   if (p === "/api/data") return Response.json(await loadDashboard(env));
+  // Repeat-order flags abhi compute karo (manual trigger; warna 30-min sweep / naye order par auto hota hai)
+  if (p === "/api/repeats") {
+    await computeRepeats(env).catch(() => {});
+    const n = (await env.DB.prepare("SELECT COUNT(*) c FROM orders WHERE repeat_of IS NOT NULL").first())?.c || 0;
+    return Response.json({ ok: true, repeat_orders: n });
+  }
   if (p === "/api/latest") {
     const after = Number(url.searchParams.get("after") || 0);
     const r = await env.DB.prepare("SELECT id,ts,type,title FROM events WHERE id > ? ORDER BY id ASC LIMIT 20").bind(after).all();
@@ -549,12 +555,14 @@ async function processSnapshot(env, snap, source) {
 // ---------------- dashboard data ----------------
 async function loadDashboard(env) {
   const now = Date.now();
+  await ensureDetailCol(env).catch(() => {}); // repeat_of/detail column pakka ho — warna SELECT crash → blank screen
   const q = (sql, ...b) => env.DB.prepare(sql).bind(...b);
   const [lastRun, okRuns, events, orders, recentOrders, day, failing, hasToken] = await Promise.all([
     q("SELECT * FROM runs ORDER BY ts DESC LIMIT 1").first(),
     q("SELECT ts,metrics,status_counts FROM runs WHERE ok=1 ORDER BY ts DESC LIMIT 2").all(),
     q("SELECT id,ts,type,title FROM events ORDER BY id DESC LIMIT 150").all(),
-    q("SELECT id,status,amount,customer,city,placed_at,payment,first_seen,updated_at,detail,items,repeat_of FROM orders ORDER BY CAST(id AS INTEGER) DESC LIMIT 300").all(),
+    q("SELECT id,status,amount,customer,city,placed_at,payment,first_seen,updated_at,detail,items,repeat_of,prior_rto FROM orders ORDER BY CAST(id AS INTEGER) DESC LIMIT 300").all()
+      .catch(async () => { const r = await q("SELECT id,status,amount,customer,city,placed_at,payment,first_seen,updated_at,detail,items FROM orders ORDER BY CAST(id AS INTEGER) DESC LIMIT 300").all(); r.results = (r.results || []).map((o) => ({ ...o, repeat_of: null, prior_rto: null })); return r; }),
     q("SELECT placed_at, first_seen FROM orders ORDER BY first_seen DESC LIMIT 3000").all(),
     q("SELECT ok FROM runs WHERE ts > ?", now - 864e5).all(),
     getSetting(env, "failing"),
@@ -1063,6 +1071,7 @@ async function ensureDetailCol(env) {
   if (detailColReady) return;
   try { await env.DB.prepare("ALTER TABLE orders ADD COLUMN detail TEXT").run(); } catch (_) {}
   try { await env.DB.prepare("ALTER TABLE orders ADD COLUMN repeat_of TEXT").run(); } catch (_) {}
+  try { await env.DB.prepare("ALTER TABLE orders ADD COLUMN prior_rto TEXT").run(); } catch (_) {}
   detailColReady = true;
 }
 
@@ -1212,6 +1221,8 @@ async function directNewOrderPoll(env) {
   const { newOrders, statusChanges } = await upsertOrders(env, orders, now);
   // recent-window status change (eg transit→delivered) par push + mail
   await notifyStatusChanges(env, statusChanges, now).catch(() => {});
+  // naya order YA status change (eg transit→RTO) par repeat turant recompute — RTO hone par repeat flag hat jaaye
+  if (newOrders.length || statusChanges.length) await computeRepeats(env).catch(() => {});
   if (!newOrders.length) return { ok: true, new: 0, status: statusChanges.length };
 
   const items = newOrders;
@@ -1328,7 +1339,10 @@ function buildBotContext(d) {
   // repeat = same naam AUR same address/pincode (alag pincode = alag customer)
   const byKey = {};
   for (const o of orders) { if (!o.customer) continue; const k = o.customer.toLowerCase().trim() + "|" + (pinOf(o) || addrShort(o).toLowerCase()); (byKey[k] = byKey[k] || []).push(o); }
-  const repeat = Object.entries(byKey).filter(([, arr]) => arr.length > 1).sort((a, b) => b[1].length - a[1].length);
+  // GENUINE repeat buyer = jiske kisi order me repeat_of set hai (pichhla order delivered/in-transit tha; RTO/cancel prior count nahi hota)
+  const repeat = Object.entries(byKey).filter(([, arr]) => arr.some((o) => o.repeat_of)).sort((a, b) => b[1].length - a[1].length);
+  // RTO-RISK buyer = pehle RTO/cancel hua phir dubara order (repeat nahi, risk — COD verify karo)
+  const rtoRisk = orders.filter((o) => o.prior_rto);
   const topCities = Object.entries(byCity).sort((a, b) => b[1] - a[1]).slice(0, 6);
   const ndr = orders.filter((o) => /ndr/i.test(o.status || "")).length;
   const rto = orders.filter((o) => /rto/i.test(o.status || "")).length;
@@ -1339,7 +1353,8 @@ function buildBotContext(d) {
   L.push("");
   L.push("BUSINESS SIGNALS (derived):");
   L.push(`- Total tracked orders: ${orders.length}. Delivered ${delivered}, NDR ${ndr}, RTO ${rto}, Cancelled ${cancelled}. COD orders: ${codN}/${orders.length}.`);
-  L.push(`- Repeat customers (same naam + same address/pincode): ${repeat.length}${repeat.length ? " — " + repeat.slice(0, 5).map(([, arr]) => `${arr[0].customer} (${arr.length} orders, ${pinOf(arr[0]) || arr[0].city})`).join("; ") : ". Dhyaan: alag pincode wale same-naam alag customer hain."}`);
+  L.push(`- Repeat customers (same naam+pincode, jinka pichhla order delivered/in-transit tha — RTO/cancel prior count NAHI hota): ${repeat.length}${repeat.length ? " — " + repeat.slice(0, 5).map(([, arr]) => `${arr[0].customer} (${arr.filter((o) => !isBadPrior(o.status)).length} order, ${pinOf(arr[0]) || arr[0].city})`).join("; ") : ". Dhyaan: alag pincode wale same-naam alag customer hain."}`);
+  if (rtoRisk.length) L.push(`- RTO-RISK buyers (pehle RTO/cancel hua, phir dubara order kiya — ye repeat NAHI, risk): ${rtoRisk.length} order — ${rtoRisk.slice(0, 5).map((o) => `#${o.id} ${o.customer || ""} (pichhla #${o.prior_rto} RTO/cancel)`).join("; ")}. Inhe COD confirm/advance lo.`);
   if (topCities.length) L.push(`- Top order areas: ${topCities.map(([ci, n]) => `${ci}(${n})`).join(", ")}.`);
   // RETURN/RTO/NDR HOTSPOT: kaunse area/pincode me sabse zyada return — geographic
   const badOf = (o) => /rto|ndr|cancel|return|reject|undeliver/i.test(o.status || "");
@@ -1765,6 +1780,7 @@ async function sweepOrdersWide(env) {
   if (!all.length) return { ok: true, n: 0 };
   const r = await upsertOrders(env, all, now);
   await computeRepeats(env).catch(() => {});
+  await setSetting(env, "order_sweep_ts", String(now));
   await setSetting(env, "order_sweep", JSON.stringify({ ts: now, n: all.length, statusFixed: r.statusChanges.length, newFound: r.newOrders.length }));
   return { ok: true, n: all.length, statusFixed: r.statusChanges.length };
 }
@@ -1772,24 +1788,30 @@ async function sweepOrdersWide(env) {
 // REPEAT-ORDER detection: same buyer (naam + pincode) ka pehle ka order id link karo.
 // repeat_of = usi buyer ka sabse recent EARLIER order (chronology = numeric order id).
 function normKey(s) { return String(s || "").toLowerCase().replace(/[^a-z0-9ऀ-ॿ]+/g, " ").trim().replace(/\s+/g, " "); }
+// RTO/return/cancel/reject/undelivered = "bura" prior — isse repeat count nahi hota (customer ne liya hi nahi)
+function isBadPrior(status) { return /rto|return|reject|cancel|undeliver/i.test(String(status || "")); }
 async function computeRepeats(env) {
   await ensureDetailCol(env);
-  const rows = (await env.DB.prepare("SELECT id,customer,detail FROM orders").all()).results;
+  const rows = (await env.DB.prepare("SELECT id,customer,city,status,detail FROM orders").all()).results;
   const parsed = [];
   for (const r of rows) {
     let d = {}; try { d = JSON.parse(r.detail || "{}"); } catch (_) {}
     const name = normKey(d.customer || r.customer || "");
     const pin = String(d.pincode || "").replace(/\D/g, "");
-    const loc = pin || normKey(d.city || "");
+    const loc = pin || normKey(d.city || r.city || "");
     if (!name || !loc) { parsed.push({ id: r.id, key: null }); continue; }
-    parsed.push({ id: r.id, key: name + "|" + loc, t: Number(String(r.id).replace(/\D/g, "")) || 0 });
+    parsed.push({ id: r.id, key: name + "|" + loc, bad: isBadPrior(r.status), t: Number(String(r.id).replace(/\D/g, "")) || 0 });
   }
   parsed.sort((a, b) => (a.t || 0) - (b.t || 0));
-  const lastByKey = new Map(), upd = [];
+  const lastGood = new Map(), lastBad = new Map(), upd = [];
   for (const o of parsed) {
-    const prev = o.key ? lastByKey.get(o.key) : null;
-    upd.push(env.DB.prepare("UPDATE orders SET repeat_of=? WHERE id=?").bind(prev || null, o.id));
-    if (o.key) lastByKey.set(o.key, o.id);
+    // repeat_of = usi buyer ka sabse recent GOOD (delivered/in-transit/live) prior; agar koi good prior nahi par bura prior hai → prior_rto (warning, repeat nahi)
+    const good = o.key ? lastGood.get(o.key) : null;
+    const bad = o.key ? lastBad.get(o.key) : null;
+    const repeatOf = good || null;
+    const priorRto = (!good && bad) ? bad : null;
+    upd.push(env.DB.prepare("UPDATE orders SET repeat_of=?, prior_rto=? WHERE id=?").bind(repeatOf, priorRto, o.id));
+    if (o.key) { if (o.bad) lastBad.set(o.key, o.id); else lastGood.set(o.key, o.id); }
   }
   for (let i = 0; i < upd.length; i += 50) await env.DB.batch(upd.slice(i, i + 50));
 }
@@ -1827,7 +1849,8 @@ async function cronTick(env) {
   await fetchRatings(env).catch(() => {});
   await checkScheduledOOS(env).catch(() => {});
   await syncPortalStatus(env).catch(() => {});
-  await sweepOrdersWide(env).catch(() => {}); // purane orders ka status refresh + full backfill + repeat compute
+  // purane orders ka status refresh + backfill + repeat compute — har ~2 ghante (cron halka rahe)
+  if (now - Number((await getSetting(env, "order_sweep_ts")) || 0) > 110 * 60000) await sweepOrdersWide(env).catch(() => {});
   await enrichOrderItems(env, 10).catch(() => {});
   await maybeSendLowDigest(env).catch(() => {});
   await dispatch(env);

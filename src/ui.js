@@ -159,6 +159,8 @@ footer{margin-top:28px;display:flex;gap:10px;flex-wrap:wrap;justify-content:flex
 .fchip.frep{border-color:#7a4bd0;color:#7a4bd0;background:#f3eefc}.fchip.frep.on{background:#7a4bd0;color:#fff;border-color:#7a4bd0}
 .rptag{display:inline-block;font-size:11px;font-weight:800;color:#7a4bd0;background:#f3eefc;border:1px solid #e0d2f7;border-radius:7px;padding:1px 7px;margin-left:4px;cursor:pointer;vertical-align:middle}
 .rptbanner{background:#f3eefc;border:1px solid #e0d2f7;border-radius:11px;padding:10px 12px;font-size:13px;color:#4a2f80;margin-bottom:12px}.rptbanner a{color:#7a4bd0;font-weight:800;cursor:pointer;white-space:nowrap}
+.rtotag{display:inline-block;font-size:11px;font-weight:800;color:#b4532a;background:#fcefe7;border:1px solid #f1ccb3;border-radius:7px;padding:1px 7px;margin-left:4px;cursor:pointer;vertical-align:middle}
+.rtobanner{background:#fcefe7;border:1px solid #f1ccb3;border-radius:11px;padding:10px 12px;font-size:13px;color:#8a3d1e;margin-bottom:12px}.rtobanner a{color:#b4532a;font-weight:800;cursor:pointer;white-space:nowrap}
 .scrolllist{max-height:68vh;overflow:auto;margin:0 -8px}
 .lead{list-style:none;margin:0;padding:0}
 .lead li{display:grid;grid-template-columns:26px 1fr auto;gap:10px;padding:11px 2px;border-bottom:1px solid var(--line);align-items:center}
@@ -596,7 +598,7 @@ async function openOrder(id){
       +'<div class="bkrow tot"><div class="bknm">Total</div><div class="bkv">'+esc(ex.grandTotal||rupee(o.amount))+'</div></div>'
       +'</div>';
   }
-  const rpt=o.repeat_of?'<div class="rptbanner">🔁 <b>Repeat order</b> — isi buyer ka '+(o.repeat_count>1?o.repeat_count+' pehle ke order':'1 pehle ka order')+'. <a onclick="openOrder(\\''+esc(o.repeat_of)+'\\')">Pichhla #'+esc(o.repeat_of)+' kholo →</a></div>':'';
+  const rpt=o.repeat_of?'<div class="rptbanner">🔁 <b>Repeat order</b> — isi buyer ka '+(o.repeat_count>1?o.repeat_count+' pehle ke order':'1 pehle ka order')+'. <a onclick="openOrder(\\''+esc(o.repeat_of)+'\\')">Pichhla #'+esc(o.repeat_of)+' kholo →</a></div>':(o.prior_rto?'<div class="rtobanner">⚠️ <b>Repeat nahi</b> — isi buyer ka pichhla order RTO/cancel hua tha (customer ne liya hi nahi). Risk: COD confirm ya advance lo. <a onclick="openOrder(\\''+esc(o.prior_rto)+'\\')">Pichhla #'+esc(o.prior_rto)+' kholo →</a></div>':'');
   sh.innerHTML='<button class="x" onclick="closeOrder()">&times;</button>'
     +'<h3>#'+esc(o.id)+'</h3><div class="sub" style="margin-bottom:12px">'+esc(d.customer||o.customer||"")+'</div>'
     +rpt
@@ -964,7 +966,7 @@ export function dashboardPage(d, env, lang) {
   }
 
   const rows = d.orders.map((o) => `<tr class="orow" data-st="${esc(o.status)}" data-rep="${o.repeat_of ? "1" : "0"}" onclick="openOrder('${esc(o.id)}')">
-      <td><b>#${esc(o.id)}</b>${o.repeat_of ? ` <span class="rptag" onclick="event.stopPropagation();openOrder('${esc(o.repeat_of)}')" title="Pehle ka order #${esc(o.repeat_of)} kholo">🔁 Repeat</span>` : ""}<div class="sub">${esc(o.customer || "")}${o.city ? ", " + esc(o.city) : ""}${o.placed_at && !/^\d{4}-/.test(o.placed_at) ? " · " + esc(o.placed_at) : ""}</div></td>
+      <td><b>#${esc(o.id)}</b>${o.repeat_of ? ` <span class="rptag" onclick="event.stopPropagation();openOrder('${esc(o.repeat_of)}')" title="Pehle ka order #${esc(o.repeat_of)} kholo">🔁 Repeat</span>` : o.prior_rto ? ` <span class="rtotag" onclick="event.stopPropagation();openOrder('${esc(o.prior_rto)}')" title="Pichhla order #${esc(o.prior_rto)} RTO/cancel tha — repeat nahi, risk">⚠️ Pichhla RTO</span>` : ""}<div class="sub">${esc(o.customer || "")}${o.city ? ", " + esc(o.city) : ""}${o.placed_at && !/^\d{4}-/.test(o.placed_at) ? " · " + esc(o.placed_at) : ""}</div></td>
       <td><span class="tag t-${statusTone(o.status)}">${esc(o.status)}</span>${o.payment ? `<div class="sub" style="margin-top:4px">${esc(o.payment)}</div>` : ""}</td>
       <td class="n">${o.amount != null ? "₹" + Number(o.amount).toLocaleString("en-IN") : "–"}</td>
       <td class="n hide-sm sub">${esc(ago(o.updated_at, d.now))}</td></tr>`).join("");
