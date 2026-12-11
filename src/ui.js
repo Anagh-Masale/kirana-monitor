@@ -680,7 +680,26 @@ var ST_CENTROID={"andhra pradesh":[15.9,79.7],"arunachal pradesh":[28,94.7],"ass
 var ST_ALIAS={"orissa":"odisha","pondicherry":"puducherry","jammu & kashmir":"jammu and kashmir","nct of delhi":"delhi","new delhi":"delhi","uttaranchal":"uttarakhand"};
 function stKey(n){n=String(n||"").trim().toLowerCase();return ST_ALIAS[n]||n;}
 function proj(lat,lng){return [20+(lng-68)/30*360, 420-(lat-8)/29*400];}
-async function loadRegions(){var el=document.getElementById("regionsBody");if(!el)return;if(window._RGloaded&&!window._RGdirty)return;try{var r=await fetch("/api/regions");var d=await r.json();window._RG=d;window._RGloaded=true;window._RGdirty=false;renderRegions();}catch(e){el.innerHTML='<div class="card"><div class="sub">Regions load nahi hua. Dobara try karo.</div></div>';}}
+async function loadRegions(){var el=document.getElementById("regionsBody");if(!el)return;if(window._RGloaded&&!window._RGdirty){ if(!window._GEO)loadIndiaGeo().then(function(g){if(g){buildGeoPaths(g);renderRegions();}}); return;}try{var r=await fetch("/api/regions");var d=await r.json();window._RG=d;window._RGloaded=true;window._RGdirty=false;renderRegions();loadIndiaGeo().then(function(g){if(g){buildGeoPaths(g);renderRegions();}});}catch(e){el.innerHTML='<div class="card"><div class="sub">Regions load nahi hua. Dobara try karo.</div></div>';}}
+// India state-boundary GeoJSON browser me load (free CDN) — proper choropleth; na aaye to bubble fallback
+function loadIndiaGeo(){if(window._GEO)return Promise.resolve(window._GEO);if(window._geoTrying)return window._geoTrying;window._geoTrying=fetch("https://cdn.jsdelivr.net/gh/udit-001/india-maps-data@main/geojson/india.geojson").then(function(r){return r.ok?r.json():null;}).then(function(j){if(j)window._GEO=j;return j;}).catch(function(){return null;});return window._geoTrying;}
+function stateNameOf(f){var p=(f&&f.properties)||{};return p.st_nm||p.ST_NM||p.STATE||p.State||p.state||p.NAME_1||p.name||p.NAME||"";}
+function eachCoord(g,cb){if(!g)return;var t=g.type,c=g.coordinates;if(t==="Polygon")c.forEach(function(r){r.forEach(function(p){cb(p[0],p[1]);});});else if(t==="MultiPolygon")c.forEach(function(poly){poly.forEach(function(r){r.forEach(function(p){cb(p[0],p[1]);});});});}
+function buildGeoPaths(geo){if(!geo||geo._paths)return;var feats=geo.features||[];var minx=999,maxx=-999,miny=999,maxy=-999;feats.forEach(function(f){eachCoord(f.geometry,function(lng,lat){if(lng<minx)minx=lng;if(lng>maxx)maxx=lng;if(lat<miny)miny=lat;if(lat>maxy)maxy=lat;});});if(maxx<=minx){geo._paths=[];return;}var W=380,pad=6;var sx=(W-2*pad)/(maxx-minx);var H=Math.round((maxy-miny)*sx+2*pad);geo._vb=[0,0,W,H];var pr=function(lng,lat){return [(pad+(lng-minx)*sx).toFixed(1),(pad+(maxy-lat)*sx).toFixed(1)];};var ringP=function(r){var o="";for(var i=0;i<r.length;i++){var xy=pr(r[i][0],r[i][1]);o+=(i?"L":"M")+xy[0]+","+xy[1];}return o+"Z";};geo._paths=feats.map(function(f){var g=f.geometry,d="";if(g){if(g.type==="Polygon")g.coordinates.forEach(function(r){d+=ringP(r);});else if(g.type==="MultiPolygon")g.coordinates.forEach(function(poly){poly.forEach(function(r){d+=ringP(r);});});}return {name:stateNameOf(f),d:d};});}
+function regionMap(d,metric,val,maxv,mlabel){
+ var g=window._GEO;
+ if(g&&g._paths&&g._paths.length){
+  var dm={};d.byState.forEach(function(e){dm[stKey(e.name)]=e;});
+  var paths=g._paths.map(function(pp){var e=dm[stKey(pp.name)];var v=e?val(e):0;var ratio=maxv?Math.max(0,v/maxv):0;var a=(0.16+0.74*ratio).toFixed(2);
+    var col=!e?"#ece7df":metric==="rto"?"rgba(209,73,91,"+a+")":metric==="sales"?"rgba(196,98,58,"+a+")":"rgba(47,143,87,"+a+")";
+    var title=e?esc(e.name)+" — "+e.orders+" order, sale "+rup(e.sales)+", RTO "+e.rtoPct+"% ("+e.rto+")":esc(pp.name)+" — 0 order";
+    return '<path d="'+pp.d+'" fill="'+col+'" stroke="#fff" stroke-width="0.4"><title>'+title+'</title></path>';}).join("");
+  return '<div class="card"><div class="cbh">India map — '+mlabel+'</div><svg viewBox="'+g._vb.join(" ")+'" class="indmap" preserveAspectRatio="xMidYMid meet">'+paths+'</svg><div class="sub">State pe tap/hover karo. Gehra rang = zyada '+mlabel+'. (City/area ke liye neeche ranking.)</div></div>';
+ }
+ // fallback: bubble map (jab tak geojson na aaye ya load fail ho)
+ var bubbles=d.byState.map(function(e){var c=ST_CENTROID[stKey(e.name)];if(!c)return "";var xy=proj(c[0],c[1]);var v=val(e);var base=metric==="rto"?e.orders:v;var r=Math.min(32,4+Math.sqrt(base)*(metric==="sales"?0.07:1.7));var col=metric==="rto"?"#d1495b":metric==="sales"?"#C4623A":"#2f8f57";var op=Math.max(0.3,Math.min(0.88,v/maxv));
+   return '<circle cx="'+xy[0].toFixed(0)+'" cy="'+xy[1].toFixed(0)+'" r="'+r.toFixed(1)+'" fill="'+col+'" opacity="'+op.toFixed(2)+'" stroke="#fff" stroke-width="0.8"><title>'+esc(e.name)+' — '+e.orders+' order, sale '+rup(e.sales)+', RTO '+e.rtoPct+'%</title></circle>';}).join("");
+ return '<div class="card"><div class="cbh">India map — '+mlabel+'</div><svg viewBox="0 0 400 440" class="indmap" preserveAspectRatio="xMidYMid meet">'+bubbles+'</svg><div class="sub">Map load ho raha… (bubble = volume). Tap/hover karo detail.</div></div>';}
 function rgSet(k,v){window[k]=v;renderRegions();}
 function renderRegions(){var d=window._RG;if(!d)return;var el=document.getElementById("regionsBody");var metric=window._rgMetric||"orders";var level=window._rgLevel||"state";
  var list=level==="state"?d.byState:level==="city"?d.byCity:d.byArea;list=list||[];
@@ -691,12 +710,8 @@ function renderRegions(){var d=window._RG;if(!d)return;var el=document.getElemen
  var mt=function(k,l){return '<span class="fchip'+(metric===k?" on":"")+'" onclick="rgSet(\\'_rgMetric\\',\\''+k+'\\')">'+l+'</span>';};
  var lt=function(k,l){return '<span class="fchip'+(level===k?" on":"")+'" onclick="rgSet(\\'_rgLevel\\',\\''+k+'\\')">'+l+'</span>';};
  var ctrl='<div class="card" style="display:flex;gap:10px;flex-wrap:wrap;justify-content:space-between"><div class="filters" style="margin:0">'+mt("orders","Orders")+mt("sales","Sale ₹")+mt("rto","RTO %")+'</div><div class="filters" style="margin:0">'+lt("state","State")+lt("city","City")+lt("area","Area")+'</div></div>';
- var mapCard='';
- if(level==="state"){
-  var bubbles=d.byState.map(function(e){var c=ST_CENTROID[stKey(e.name)];if(!c)return "";var xy=proj(c[0],c[1]);var v=val(e);var base=metric==="rto"?e.orders:v;var r=Math.min(32,4+Math.sqrt(base)*(metric==="sales"?0.07:1.7));var col=metric==="rto"?"#d1495b":metric==="sales"?"#C4623A":"#2f8f57";var op=Math.max(0.3,Math.min(0.88,v/maxv));
-    return '<circle cx="'+xy[0].toFixed(0)+'" cy="'+xy[1].toFixed(0)+'" r="'+r.toFixed(1)+'" fill="'+col+'" opacity="'+op.toFixed(2)+'" stroke="#fff" stroke-width="0.8"><title>'+esc(e.name)+' — '+e.orders+' order, sale '+rup(e.sales)+', RTO '+e.rtoPct+'% ('+e.rto+')</title></circle>';}).join("");
-  mapCard='<div class="card"><div class="cbh">India map — '+(metric==="rto"?"RTO % (red bubbles)":metric==="sales"?"Sale (₹)":"Orders")+'</div><svg viewBox="0 0 400 440" class="indmap" preserveAspectRatio="xMidYMid meet">'+bubbles+'</svg><div class="sub">Bubble ka size = volume. Tap/hover karo detail. (Map state-level; city/area ke liye neeche ranking.)</div></div>';
- }
+ var mlabel=(metric==="rto"?"RTO %":metric==="sales"?"Sale (₹)":"Orders");
+ var mapCard=level==="state"?regionMap(d,metric,val,maxv,mlabel):'';
  var fmt=function(e){return metric==="sales"?rup(e.sales):metric==="rto"?e.rtoPct+"%":e.orders;};
  var bars='<div class="card"><div class="cbh">'+(level==="state"?"State":level==="city"?"City":"Area")+'-wise — '+(metric==="rto"?"RTO %":metric==="sales"?"Sale":"Orders")+' (top 15)</div>'+(sorted.length?sorted.slice(0,15).map(function(e){var w=Math.max(2,Math.round(val(e)/maxv*100));return '<div class="rgrow"><div class="rglab">'+esc(e.name||"—")+'</div><div class="sbtrack"><div class="sbfill '+(metric==="rto"?"r":metric==="sales"?"g":"n")+'" style="width:'+w+'%"></div></div><div class="rgval">'+fmt(e)+'<span class="sub"> · '+e.orders+'o'+(e.rto?" · "+e.rto+" rto":"")+'</span></div></div>';}).join(""):'<div class="sub">Is level ka data nahi.</div>')+'</div>';
  var topD=d.byState[0];var worst=d.byState.slice().filter(function(e){return e.orders>=3;}).sort(function(a,b){return b.rtoPct-a.rtoPct;})[0];var topC=d.byCity[0];
