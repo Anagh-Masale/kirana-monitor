@@ -176,6 +176,14 @@ footer{margin-top:28px;display:flex;gap:10px;flex-wrap:wrap;justify-content:flex
 .ordr{border-bottom:1px solid #f0e9dd;padding-bottom:6px}
 .ordrh{display:flex;align-items:baseline;gap:6px;font-size:13px}.ordf{margin-left:auto;font-weight:800;font-variant-numeric:tabular-nums}
 .ordrd{font-size:11.5px;margin-top:1px}
+.basis{color:#7a4bd0;font-weight:600}
+.pocard{background:var(--card);border:1px solid var(--line);border-radius:16px;margin-bottom:10px;overflow:hidden}
+.pohead{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:13px 15px;cursor:pointer}
+.pohead:hover{background:#faf6ef}
+.pohnet{font-weight:800;white-space:nowrap;font-variant-numeric:tabular-nums;display:flex;align-items:center;gap:6px}
+.pochev{color:var(--muted,#9a8c78);font-size:12px}
+.pobody{padding:0 15px 15px}
+.dinp{font-size:12px;padding:5px 7px;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--ink)}
 .scrolllist{max-height:68vh;overflow:auto;margin:0 -8px}
 .lead{list-style:none;margin:0;padding:0}
 .lead li{display:grid;grid-template-columns:26px 1fr auto;gap:10px;padding:11px 2px;border-bottom:1px solid var(--line);align-items:center}
@@ -422,7 +430,7 @@ function fmtISO(s){if(!s)return"";var m=/(\\d{4})-(\\d{2})-(\\d{2})T(\\d{2}):(\\
 function toggleMenu(open){var m=document.getElementById("menu");if(m)m.classList[open?"add":"remove"]("show");}
 function showSec(s){document.querySelectorAll(".sec").forEach(function(e){e.classList.toggle("on",e.id==="sec-"+s);});
   document.querySelectorAll(".menu .panel a").forEach(function(a){a.classList.toggle("on",a.dataset.sec===s);});
-  try{localStorage.setItem("kcsec",s);}catch(_){}toggleMenu(0);window.scrollTo(0,0);if(s==="cards"&&typeof loadAssetsForCards==="function")loadAssetsForCards();if(s==="settlement"&&typeof loadSettlement==="function")loadSettlement();}
+  try{localStorage.setItem("kcsec",s);}catch(_){}toggleMenu(0);window.scrollTo(0,0);if(s==="cards"&&typeof loadAssetsForCards==="function")loadAssetsForCards();if(typeof collapseAllPayouts==="function")collapseAllPayouts();if(s==="settlement"&&typeof loadSettlement==="function")loadSettlement();}
 function filterOrders(el,st){document.querySelectorAll("#sec-orders .fchip").forEach(function(c){c.classList.toggle("on",c===el);});
   document.querySelectorAll("#obody tr").forEach(function(r){var show=!st||(st==="__repeat__"?r.dataset.rep==="1":r.dataset.st===st);r.style.display=show?"":"none";});}
 try{var _s=localStorage.getItem("kcsec");if(_s&&document.getElementById("sec-"+_s))showSec(_s);}catch(_){}
@@ -581,39 +589,57 @@ async function loadSettlement(){var el=document.getElementById("settleBody");if(
 function bar(label,val,max,cls){var w=max>0?Math.max(2,Math.round(Math.abs(val)/max*100)):0;return '<div class="sbrow"><div class="sblab">'+label+'</div><div class="sbtrack"><div class="sbfill '+(cls||"")+'" style="width:'+w+'%"></div></div><div class="sbval">'+(val<0?"−":"")+rup(Math.abs(val))+'</div></div>';}
 function ordList(orders,id){var rows=orders.map(function(o){
   return '<div class="ordr"><div class="ordrh"><b>#'+esc(o.id)+'</b>'+(o.customer?' <span class="sub">'+esc(String(o.customer).slice(0,18))+'</span>':'')+(o.closed?' <span class="sub">· '+esc(o.closed)+'</span>':'')+'<span class="ordf">'+rup(o.final)+'</span></div>'
-   +'<div class="sub ordrd">inv '+rup(o.invoice)+' · comm −'+rup(o.commission)+' · ship −'+rup(o.shipping)+(o.cod?' · cod −'+rup(o.cod):'')+' · gst −'+rup(o.gst)+'</div></div>';}).join("");
+   +'<div class="sub ordrd">inv '+rup(o.invoice)+' · comm −'+rup(o.commission)+' · ship −'+rup(o.shipping)+(o.cod?' · cod −'+rup(o.cod):'')+' · gst −'+rup(o.gst)+(o.shipBasis?' <span class="basis">['+esc(o.shipBasis)+']</span>':'')+'</div></div>';}).join("");
  return '<div class="ordwrap" id="'+id+'" style="display:none">'+rows+'</div>';}
 function toggleOrds(id,b){var e=document.getElementById(id);if(!e)return;var open=e.style.display==="none";e.style.display=open?"":"none";b.innerHTML=b.innerHTML.replace(open?"▾":"▴",open?"▴":"▾");}
+// PENDING (current) — hamesha khula
 function pendCard(p,d){var mx=(p.gross||p.settlement)||1;
  var wf='<div class="sbwrap">'+bar("Gross (delivered)",p.gross,mx,"g")+bar("− Commission (est)",-p.roundComm,mx,"r")+bar("− Shipping (est)",-p.roundShip,mx,"r")+bar("− COD fee (est)",-p.roundCod,mx,"r")+bar("− GST on fees (est)",-p.roundGst,mx,"r")+bar("= Settlement (est)",p.roundSettle,mx,"n")+'</div>';
  return '<div class="card"><div class="swk">Agle payout me jaane waale <span class="pill proj">PENDING · PROJECTED</span></div>'
   +'<div class="sub" style="margin:2px 0 10px">'+p.count+' delivered order jo abhi kisi payout me nahi · payout ~'+dmy(p.payDate)+'</div>'
   +'<div class="snet">~'+rup(p.settlement)+'<span class="sub" style="font-weight:600"> projected settlement</span></div>'+wf
-  +'<div class="sub" style="margin:8px 0">⚠️ Ye ESTIMATE hai (abhi Kirana ne settle nahi kiya). '+(d.learned?'Aapke settled data se calibrated (commission '+(d.commRate*100).toFixed(1)+'%, avg shipping '+rup(d.avgShip)+'/order).':'Rate-card se (commission 8%, avg shipping '+rup(d.avgShip)+').')+' TDS/TCS settle hone par katega. Settle hote hi EXACT ho jaayega.</div>'
+  +'<div class="sub" style="margin:8px 0">⚠️ Ye ESTIMATE hai (Kirana ne abhi settle nahi kiya). Shipping har order ke <b>weight × zone</b> se nikaala (aapke settled data se seekha — order me [basis] dikhta hai). Commission '+(d.commRate*100).toFixed(1)+'%. TDS/TCS settle par katega. Settle hote hi EXACT ho jaayega.</div>'
   +'<button class="btn mini ghost" onclick="toggleOrds(\\'pendords\\',this)">'+p.count+' orders ka breakup ▾</button>'+ordList(p.orders,"pendords")+'</div>';}
+// PAID payout — accordion (collapsed by default, header click pe khule, ek open to dusra band)
 function payoutCard(w,i){var id="po"+i;var mx=(w.hasOrders?(w.gross||w.settlement):w.settlement)||1;
  var wf='<div class="sbwrap">';
  if(w.hasOrders){wf+=bar("Gross (delivered)",w.gross,mx,"g")+bar("− Commission",-w.roundComm,mx,"r")+bar("− Shipping",-w.roundShip,mx,"r")+bar("− COD fee",-w.roundCod,mx,"r")+(w.roundPen?bar("− Late penalty",-w.roundPen,mx,"r"):"")+(w.roundReb?bar("+ Early rebate",w.roundReb,mx,"g"):"")+bar("− GST on fees (18%)",-w.roundGst,mx,"r")+bar("= Settlement",w.roundSettle,mx,"g");}
  else{wf+=bar("Settlement",w.roundSettle,mx,"g");}
  wf+=(w.tds?bar("− TDS",-Math.round(w.tds),mx,"r"):"")+(w.tcs?bar("− TCS",-Math.round(w.tcs),mx,"r"):"")+(w.cancelFee?bar("− Cancellation fee",-Math.round(w.cancelFee),mx,"r"):"")+(w.other?bar("− Other",-Math.round(w.other),mx,"r"):"")+bar("= Net payout",w.net,mx,"n")+'</div>';
- var foot=w.hasOrders?'<button class="btn mini ghost" onclick="toggleOrds(\\''+id+'\\',this)">'+w.orders.length+' orders ka breakup ▾</button>'+ordList(w.orders,id)
+ var foot=w.hasOrders?'<button class="btn mini ghost" onclick="toggleOrds(\\''+id+'ord\\',this)">'+w.orders.length+' orders ka breakup ▾</button>'+ordList(w.orders,id+"ord")
    :'<div class="sub">Per-order breakup ke liye is month ka report Excel upload karo (neeche).</div>';
- return '<div class="card"><div class="swk">'+dmy(w.weekStart)+' – '+dmy(w.weekEnd)+' <span class="pill exact">EXACT</span></div>'
-  +'<div class="sub" style="margin:2px 0 10px">'+w.orderCount+' order · paid '+dmy(w.payDate)+(w.status?' · '+esc(w.status):'')+(w.acct?' · '+esc(w.acct):'')+(w.utr?' · UTR '+esc(w.utr):'')+'</div>'
-  +'<div class="snet">'+rup(w.net)+'<span class="sub" style="font-weight:600"> net payout</span></div>'+wf+'<div style="margin-top:8px">'+foot+'</div></div>';}
-function renderSettlement(d){var el=document.getElementById("settleBody");window._SD=d;
- var sync='<div class="card" style="display:flex;align-items:center;gap:10px;flex-wrap:wrap"><button class="btn mini" onclick="syncFin(this)">🔄 Kirana se sync (exact payout)</button><span class="sub" id="finsyncmsg">Settled payouts Kirana se EXACT; delivered-par-unsettled ka projection.</span></div>';
- var up='<div class="card"><div class="cbh">📄 Per-order breakup — Kirana report Excel upload</div><div class="sub" style="margin-bottom:8px">Net payout to Kirana se exact aa jaata hai. Har order ka commission/shipping/COD/GST split chahiye to: <b>Finance & Payouts → Reports → Monthly report → All orders → Download (Excel)</b>, phir yahan daalo. <b>Kaunsa month?</b> jitne months ka data chahiye utne daal do — tracker Payout ID se khud sahi payout me rakhta hai (Nov ka order Dec me settle hua to bhi sahi). Galat month se kuch nahi bigadta.</div><label class="btn mini">⬆️ Excel upload<input type="file" accept=".xlsx,.xls" onchange="uploadFinExcel(this)" style="display:none"></label> <button class="btn mini ghost" onclick="clearFin()">Clear</button> <span class="sub" id="finmsg"></span></div>';
+ var head='<div class="pohead" onclick="poToggle('+i+')"><div><b>'+dmy(w.weekStart)+' – '+dmy(w.weekEnd)+'</b> <span class="pill exact">EXACT</span><div class="sub">'+w.orderCount+' order · paid '+dmy(w.payDate)+(w.utr?' · UTR '+esc(w.utr):'')+'</div></div><div class="pohnet">'+rup(w.net)+' <span class="pochev" id="chev'+i+'">▾</span></div></div>';
+ var body='<div class="pobody" id="pobody'+i+'" style="display:none"><div class="snet" style="font-size:22px">'+rup(w.net)+'<span class="sub" style="font-weight:600"> net payout</span></div>'+wf+'<div style="margin-top:8px">'+foot+'</div></div>';
+ return '<div class="pocard" data-ws="'+w.weekStart+'">'+head+body+'</div>';}
+function poToggle(i){var b=document.getElementById("pobody"+i);if(!b)return;var open=b.style.display==="none";
+ document.querySelectorAll(".pobody").forEach(function(e){e.style.display="none";});document.querySelectorAll(".pochev").forEach(function(e){e.textContent="▾";});
+ if(open){b.style.display="";var c=document.getElementById("chev"+i);if(c)c.textContent="▴";}}
+function collapseAllPayouts(){document.querySelectorAll(".pobody").forEach(function(e){e.style.display="none";});document.querySelectorAll(".pochev").forEach(function(e){e.textContent="▾";});}
+function setSF(b,v){window._SF=v;document.querySelectorAll("#sfbar .fchip").forEach(function(c){c.classList.toggle("on",c===b);});renderSettlement(window._SD);}
+function applyDateFilter(){window._SFfrom=document.getElementById("sffrom").value;window._SFto=document.getElementById("sfto").value;renderSettlement(window._SD);}
+function clearDateFilter(){window._SFfrom="";window._SFto="";var a=document.getElementById("sffrom"),b=document.getElementById("sfto");if(a)a.value="";if(b)b.value="";renderSettlement(window._SD);}
+function renderSettlement(d){var el=document.getElementById("settleBody");window._SD=d;var sf=window._SF||"all";
+ var sync='<div class="card" style="display:flex;align-items:center;gap:10px;flex-wrap:wrap"><button class="btn mini" onclick="syncFin(this)">🔄 Kirana se sync</button><span class="sub" id="finsyncmsg">Settled payouts Kirana se EXACT; pending ka projection.</span></div>';
+ var up='<div class="card"><div class="cbh">📄 Per-order breakup — Kirana report Excel upload</div><div class="sub" style="margin-bottom:8px">Net payout Kirana se exact. Har order ka commission/shipping split chahiye to: <b>Finance & Payouts → Reports → Monthly report → All orders → Download</b>, phir yahan daalo. <b>Kaunsa month?</b> jitne chahiye utne daal do — Payout ID se khud sahi jagah (Nov ka Dec me settle ho to bhi sahi).</div><label class="btn mini">⬆️ Excel upload<input type="file" accept=".xlsx,.xls" onchange="uploadFinExcel(this)" style="display:none"></label> <button class="btn mini ghost" onclick="clearFin()">Clear</button> <span class="sub" id="finmsg"></span></div>';
  var pending=d&&d.pending, payouts=(d&&d.payouts)||[];
- if(!pending&&!payouts.length){el.innerHTML=sync+'<div class="card"><div class="sub">Abhi koi settlement data nahi. "Kirana se sync" dabao (exact payouts aa jaayenge) ya delivered orders aane do.</div></div>'+up;return;}
- var all=[].concat(pending?[{net:pending.settlement,lbl:dmy(pending.payDate)+" ·proj",proj:true}]:[],payouts.map(function(w){return {net:w.net,lbl:dmy(w.weekStart),proj:false};}));
+ if(!pending&&!payouts.length){el.innerHTML=sync+'<div class="card"><div class="sub">Abhi koi settlement data nahi. "Kirana se sync" dabao ya delivered orders aane do.</div></div>'+up;return;}
+ // filters
+ var ff=window._SFfrom?Date.parse(window._SFfrom+"T00:00:00+05:30"):null, ft=window._SFto?Date.parse(window._SFto+"T23:59:59+05:30"):null;
+ var fpayouts=payouts.filter(function(w){if(ff&&w.weekEnd<ff)return false;if(ft&&w.weekStart>ft)return false;return true;});
+ var showPend=(sf==="all"||sf==="pending")&&pending&&(!ff||pending.payDate>=ff)&&(!ft||(pending.payDate-10*864e5)<=ft);
+ var showPaid=(sf==="all"||sf==="paid");
+ var fbar='<div class="card" id="sfbar" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center"><div class="filters" style="margin:0">'
+  +'<span class="fchip'+(sf==="all"?" on":"")+'" onclick="setSF(this,\\'all\\')">Sab</span>'
+  +'<span class="fchip'+(sf==="pending"?" on":"")+'" onclick="setSF(this,\\'pending\\')">Pending</span>'
+  +'<span class="fchip'+(sf==="paid"?" on":"")+'" onclick="setSF(this,\\'paid\\')">Paid</span></div>'
+  +'<div style="display:flex;gap:6px;align-items:center;margin-left:auto;flex-wrap:wrap"><input type="date" id="sffrom" value="'+(window._SFfrom||"")+'" class="dinp"><span class="sub">se</span><input type="date" id="sfto" value="'+(window._SFto||"")+'" class="dinp"><button class="btn mini ghost" onclick="applyDateFilter()">Lagao</button>'+((window._SFfrom||window._SFto)?'<button class="btn mini ghost" onclick="clearDateFilter()">×</button>':'')+'</div></div>';
+ // trend (compact)
+ var all=[].concat(showPend?[{net:pending.settlement,lbl:dmy(pending.payDate)+" ·proj",proj:true}]:[],fpayouts.map(function(w){return {net:w.net,lbl:dmy(w.weekStart),proj:false};}));
  var maxNet=Math.max.apply(null,all.map(function(x){return Math.abs(x.net)||0;}).concat([1]));
- var trend='<div class="card"><div class="cbh">Weekly net payout</div>'+all.slice(0,9).map(function(x){return bar(x.lbl,x.net,maxNet,x.proj?"p":"n");}).join("")+'</div>';
- var rows=(pending?'<tr><td><b>Pending</b><div class="sub">payout ~'+dmy(pending.payDate)+'</div></td><td class="n">'+pending.count+'</td><td class="n">~'+rup(pending.settlement)+'</td><td class="n">~'+rup(pending.settlement)+'</td><td><span class="pill proj">proj</span></td></tr>':'')
-  +payouts.slice(0,12).map(function(w){return '<tr><td><b>'+dmy(w.weekStart)+'–'+dmy(w.weekEnd)+'</b><div class="sub">paid '+dmy(w.payDate)+'</div></td><td class="n">'+w.orderCount+'</td><td class="n">'+rup(w.settlement)+'</td><td class="n">'+rup(w.net)+'</td><td><span class="pill exact">exact</span></td></tr>';}).join("");
- var tbl='<div class="card"><div class="cbh">Saare payouts</div><table class="otab"><thead><tr><th>Week</th><th class="n">Ord</th><th class="n">Settle</th><th class="n">Net</th><th></th></tr></thead><tbody>'+rows+'</tbody></table></div>';
- var cards=(pending?pendCard(pending,d):'')+payouts.slice(0,8).map(function(w,i){return payoutCard(w,i);}).join("");
- el.innerHTML=sync+cards+trend+tbl+up;}
+ var trend=all.length?'<div class="card"><div class="cbh">Weekly net payout</div>'+all.slice(0,9).map(function(x){return bar(x.lbl,x.net,maxNet,x.proj?"p":"n");}).join("")+'</div>':'';
+ var cards=(showPend?pendCard(pending,d):'')+(showPaid?fpayouts.slice(0,20).map(function(w,i){return payoutCard(w,i);}).join(""):'');
+ if(!cards)cards='<div class="card"><div class="sub">Iss filter me kuch nahi.</div></div>';
+ el.innerHTML=sync+fbar+cards+trend+up;}
 async function syncFin(b){var m=document.getElementById("finsyncmsg");if(m)m.textContent="Kirana se sync ho raha…";try{var r=await fetch("/api/settlement/sync");var j=await r.json();if(j.ok){if(m)m.textContent="✅ "+(j.weeks||0)+" week sync hue.";window._settleDirty=true;loadSettlement();}else{if(m)m.textContent="⚠️ Sync fail ("+(j.reason||"error")+"). Token refresh ho to dobara try karo.";}}catch(e){if(m)m.textContent="⚠️ Sync fail.";}}
 function clearFin(){if(!confirm("Uploaded exact figures hata dein? (projection rahega)"))return;fetch("/api/settlement/clear",{method:"POST"}).then(function(){window._settleDirty=true;loadSettlement();});}
 function loadXLSX(){return new Promise(function(res,rej){if(window.XLSX){res();return;}var s=document.createElement("script");s.src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js";s.onload=res;s.onerror=rej;document.head.appendChild(s);});}

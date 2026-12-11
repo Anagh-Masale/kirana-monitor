@@ -363,6 +363,22 @@ async function route(req, env) {
   if (p === "/api/settlement") return Response.json(await computeSettlement(env));
   // A: Kirana finance payouts API se exact weekly payout abhi sync karo (manual trigger; warna har ~2 ghante auto)
   if (p === "/api/settlement/sync") { const r = await fetchFinance(env).catch((e) => ({ ok: false, reason: String(e) })); return Response.json(r); }
+  // DEBUG: ek order ka raw detail response — weight/zone field ka naam dhundhne ke liye
+  if (p === "/api/order-raw") {
+    const id = url.searchParams.get("id"); if (!id) return new Response("?id= do", { status: 400 });
+    const cookie = (await getSetting(env, "GW_COOKIE")) || cookieHeaderFromState(await getSetting(env, "KC_STATE"));
+    if (!cookie) return Response.json({ error: "no-cookie" });
+    const base = env.GW_BASE || "https://gateway.kirana.club";
+    const res = await fetch(base + "/dlg/auth/v1/b2b/orders", { method: "POST", headers: { ...GW_HEADERS, cookie }, body: JSON.stringify({ data: { order_id: String(id), warehouse: [] }, request_source: "B2B_EXTERNAL" }) }).catch(() => null);
+    const j = res ? await res.json().catch(() => null) : null;
+    const d = j && (Array.isArray(j.data) ? j.data[0] : j.data);
+    if (!d) return Response.json({ error: "no-detail" });
+    // weight/zone jaise fields ko surface karo (top-level + 1 level deep)
+    const hits = {};
+    const scan = (obj, pre) => { for (const k in obj) { const v = obj[k]; if (/weight|zone|wt/i.test(k)) hits[pre + k] = v; if (v && typeof v === "object" && !Array.isArray(v) && pre.length < 12) scan(v, pre + k + "."); } };
+    try { scan(d, ""); } catch (_) {}
+    return Response.json({ topKeys: Object.keys(d), orderDetailsKeys: d.order_details ? Object.keys(d.order_details) : null, weightZoneFields: hits });
+  }
   // B: Kirana monthly report Excel client-side parse hoke yahan JSON rows aayenge → fin_orders upsert
   if (p === "/api/settlement/upload" && post) {
     await ensureInventory(env);
@@ -1139,6 +1155,8 @@ function detailOf(o) {
     note: o.note || "",
     courier: o.updated_by || "",
     date: o.order_date || "",
+    weight: num(o.charged_weight) ?? num(o.chargeable_weight) ?? num(o.applied_weight) ?? num(o.billable_weight) ?? num(o.package_weight) ?? num(o.total_weight) ?? num(o.weight) ?? null,
+    zone: o.zone || o.delivery_zone || o.shipping_zone || null,
   };
 }
 
@@ -1179,7 +1197,12 @@ async function fetchOrderExtra(env, id) {
   const summary = Array.isArray(tp)
     ? tp.filter((r) => r && !r.is_internal).map((r) => ({ label: r.name || r.key || "", value: typeof r.value === "string" ? r.value.replace(/[̀-̶ͯ]/g, "") : r.value, num: num(r.total_value) }))
     : [];
-  return { items: d.total_items, amountStr: d.total_amount_string, invoice: d.delivery_invoice, label: d.printing_label, tracking: d.tracking_link, note: d.note, products, summary, grandTotal: d.total_amount_string };
+  // charged/billable weight dhundho (field naam pakka nahi — kai jagah try) — pending shipping estimate ke liye
+  const wsrc = [d, od, d.shipment, d.awb_details, d.package, od.package_details, od.shipment].filter(Boolean);
+  let weight = null;
+  for (const s of wsrc) { for (const k of ["charged_weight", "chargeable_weight", "applied_weight", "billable_weight", "charged_wt", "weight"]) { const v = num(s[k]); if (v && v > 0) { weight = v; break; } } if (weight) break; }
+  const zone = d.zone || d.delivery_zone || (d.shipment && d.shipment.zone) || null;
+  return { items: d.total_items, amountStr: d.total_amount_string, invoice: d.delivery_invoice, label: d.printing_label, tracking: d.tracking_link, note: d.note, products, summary, grandTotal: d.total_amount_string, weight, zone };
 }
 
 function niceStatus(s) {
@@ -1891,6 +1914,9 @@ function deliveredTs(o) {
 function estCodFee(amount, payment) { if (!/cod/i.test(payment || "")) return 0; return amount > 2000 ? Math.round(amount * 0.01) : 20; }
 // charge columns Excel me NEGATIVE hote hain (deduction) — hamesha magnitude (positive) lo
 function pos(v) { return Math.abs(nz(v)); }
+// weight band index (rate-card slabs): 0–3, 3–5, 5–8, 8–10, 10+ ; -1 = weight pata nahi
+function wBand(w) { w = Number(w) || 0; if (w <= 0) return -1; if (w <= 3) return 0; if (w <= 5) return 1; if (w <= 8) return 2; if (w <= 10) return 3; return 4; }
+function median(arr) { if (!arr || !arr.length) return 0; const a = arr.slice().sort((x, y) => x - y); const m = a.length >> 1; return a.length % 2 ? a[m] : (a[m - 1] + a[m]) / 2; }
 // Settlement: SETTLED payouts Kirana se group-by-PAYOUT-ID (exact, per-order), + PENDING bucket (delivered par abhi settle nahi — projected).
 async function computeSettlement(env) {
   await ensureDetailCol(env);
@@ -1900,12 +1926,45 @@ async function computeSettlement(env) {
   // fin_orders ko payout_id se index karo + settled order-id set
   const finByPayout = {}, settledIds = new Set();
   for (const r of finRows) if (r.payout_id) { (finByPayout[String(r.payout_id)] || (finByPayout[String(r.payout_id)] = [])).push(r); settledIds.add(String(r.order_id)); }
-  // LEARN projection rates from settled fin_orders (abs)
+  // DB orders ka state + weight index (zone/weight pending orders ke liye)
+  const dbState = {}, dbWeight = {};
+  for (const o of orders) { try { const dd = JSON.parse(o.detail || "{}"); if (dd.state) dbState[String(o.id)] = String(dd.state).trim().toLowerCase(); if (dd.weight && dd.weight > 0) dbWeight[String(o.id)] = Number(dd.weight); } catch (_) {} }
+  // LEARN from settled fin_orders (abs): commission rate + shipping ko (zone × weight-band) se, aapke asli data se — v1/v2 card khud adjust
   let sInv = 0, sComm = 0, sShip = 0, nShip = 0;
-  for (const r of finRows) { if (!r.payout_id) continue; if (nz(r.invoice_val) > 0) { sInv += pos(r.invoice_val); sComm += pos(r.commission); } if (r.shipping != null) { sShip += pos(r.shipping); nShip++; } }
+  const shipZB = {}, zoneByStateCnt = {}, zoneAvg = {};
+  for (const r of finRows) {
+    if (!r.payout_id) continue;
+    if (nz(r.invoice_val) > 0) { sInv += pos(r.invoice_val); sComm += pos(r.commission); }
+    const ship = pos(r.shipping); if (r.shipping != null) { sShip += ship; nShip++; }
+    const zone = (r.zone || "").trim() || null; const w = nz(r.weight_charged);
+    if (zone && ship > 0) {
+      (zoneAvg[zone] || (zoneAvg[zone] = [])).push(ship);
+      const b = wBand(w); if (b >= 0) { const key = zone + "#" + b; (shipZB[key] || (shipZB[key] = [])).push(ship); }
+      // state->zone seekho (settled order ko DB state se match karke)
+      const st = dbState[String(r.order_id)]; if (st) { (zoneByStateCnt[st] || (zoneByStateCnt[st] = {}))[zone] = (zoneByStateCnt[st][zone] || 0) + 1; }
+    }
+  }
   const commRate = sInv > 0 ? sComm / sInv : 0.08;
   const avgShip = nShip > 0 ? sShip / nShip : 70;
   const learned = nShip > 0;
+  // har zone/band ka median + per-zone median
+  const shipZBMed = {}; for (const k in shipZB) shipZBMed[k] = median(shipZB[k]);
+  const zoneMed = {}; for (const z in zoneAvg) zoneMed[z] = median(zoneAvg[z]);
+  const zoneByState = {}; for (const st in zoneByStateCnt) { let best = null, bc = -1; for (const z in zoneByStateCnt[st]) if (zoneByStateCnt[st][z] > bc) { bc = zoneByStateCnt[st][z]; best = z; } zoneByState[st] = best; }
+  // pending order ka shipping estimate: zone (state se) × weight-band, warna per-zone median, warna overall
+  const estShip = (o, detail) => {
+    const id = String(o.id); const w = dbWeight[id] || (detail && detail.weight) || 0;
+    let zone = (detail && detail.zone) || null;
+    const st = (detail && detail.state) ? String(detail.state).trim().toLowerCase() : dbState[id];
+    if (!zone && st) zone = zoneByState[st];
+    if (!zone) zone = "National";
+    const b = wBand(w);
+    let ship = null, basis = "";
+    if (b >= 0 && shipZBMed[zone + "#" + b] != null) { ship = shipZBMed[zone + "#" + b]; basis = w.toFixed(1) + "kg " + zone; }
+    else if (zoneMed[zone] != null) { ship = zoneMed[zone]; basis = zone + " avg" + (w ? " (" + w.toFixed(1) + "kg band missing)" : " (weight ?)"); }
+    else { ship = avgShip; basis = "overall avg"; }
+    return { ship, zone, weight: w, basis };
+  };
 
   // ===== SETTLED PAYOUTS (exact) — API payout + per-order from Excel grouped by payout_code =====
   const payouts = payRows.map((p) => {
@@ -1936,9 +1995,11 @@ async function computeSettlement(env) {
     if (settledIds.has(String(o.id))) continue;
     const t = deliveredTs(o);
     if (cutoff && t && t <= cutoff) continue; // paid week me aa gaya tha
-    const inv = Number(o.amount) || 0; const comm = inv * commRate; const ship = avgShip; const cod = estCodFee(inv, o.payment); const gst = 0.18 * (comm + ship + cod);
-    let cust = o.customer || ""; try { const dd = JSON.parse(o.detail || "{}"); cust = dd.customer || cust; } catch (_) {}
-    pend.push({ id: String(o.id), closed: t ? new Date(t + IST_OFF).toISOString().slice(0, 10) : null, customer: cust, invoice: inv, commission: comm, shipping: ship, cod, gst, final: inv - comm - ship - cod - gst, projected: true });
+    let detail = {}; try { detail = JSON.parse(o.detail || "{}"); } catch (_) {}
+    const inv = Number(o.amount) || 0; const comm = inv * commRate;
+    const es = estShip(o, detail); const ship = es.ship;
+    const cod = estCodFee(inv, o.payment); const gst = 0.18 * (comm + ship + cod);
+    pend.push({ id: String(o.id), closed: t ? new Date(t + IST_OFF).toISOString().slice(0, 10) : null, customer: detail.customer || o.customer || "", invoice: inv, commission: comm, shipping: ship, cod, gst, final: inv - comm - ship - cod - gst, projected: true, weight: es.weight || null, zone: es.zone, shipBasis: es.basis });
   }
   pend.sort((a, b) => b.final - a.final);
   const pa = pend.reduce((a, o) => { a.gross += o.invoice; a.commission += o.commission; a.shipping += o.shipping; a.cod += o.cod; a.gst += o.gst; a.settlement += o.final; return a; }, { gross: 0, commission: 0, shipping: 0, cod: 0, gst: 0, settlement: 0 });
@@ -2122,11 +2183,15 @@ self.addEventListener("push", (e) => {
       const old = await self.registration.getNotifications({ tag: "kc-quiet" });
       old.forEach((x) => x.close());
     }
-    await self.registration.showNotification(n.title, quiet
-      ? { body: n.body, tag: "kc-quiet", renotify: false, silent: true, icon: "/icon.png", badge: "/icon.png", data: { url: "/" } }
-      : { body: n.body, tag: "kc-" + n.id, renotify: true, icon: "/icon.png", badge: "/icon.png",
-          vibrate: order ? [300, 120, 300, 120, 700] : [200, 100, 200], requireInteraction: false, data: { url: "/" } });
     const cs = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+    // App khula/focused ho to OS (black) notification mat dikhao — sirf in-app toast (jo swipe hota hai). Band/background pe hi OS notif.
+    const appOpen = cs.some((c) => c.focused || c.visibilityState === "visible");
+    if (!appOpen) {
+      await self.registration.showNotification(n.title, quiet
+        ? { body: n.body, tag: "kc-quiet", renotify: false, silent: true, icon: "/icon.png", badge: "/icon.png", data: { url: "/" } }
+        : { body: n.body, tag: "kc-" + n.id, renotify: true, icon: "/icon.png", badge: "/icon.png",
+            vibrate: order ? [300, 120, 300, 120, 700] : [200, 100, 200], requireInteraction: false, data: { url: "/" } });
+    }
     cs.forEach((c) => c.postMessage({ type: "kc-notify", n }));
   })());
 });
