@@ -676,7 +676,7 @@ async function ensureInventory(env) {
     // Finance: payout-level (TDS/TCS/cancellation) per week — Kirana payouts API (A) / Excel / manual
     env.DB.prepare(`CREATE TABLE IF NOT EXISTS fin_payouts (week_start TEXT PRIMARY KEY, settlement REAL, tds REAL, tcs REAL, cancel_fee REAL, other REAL, net_paid REAL, pay_date TEXT, utr TEXT, order_count INTEGER, acct TEXT, status TEXT, updated_at INTEGER)`),
   ]);
-  for (const col of ["order_count INTEGER", "acct TEXT", "status TEXT"]) { await env.DB.prepare(`ALTER TABLE fin_payouts ADD COLUMN ${col}`).run().catch(() => {}); }
+  for (const col of ["order_count INTEGER", "acct TEXT", "status TEXT", "payout_code TEXT"]) { await env.DB.prepare(`ALTER TABLE fin_payouts ADD COLUMN ${col}`).run().catch(() => {}); }
   for (const col of ["per_bundle INTEGER DEFAULT 0", "portal_oos INTEGER DEFAULT 0", "portal_seen INTEGER DEFAULT 0", "parent_item_id TEXT", "is_combo INTEGER DEFAULT 0"]) {
     await env.DB.prepare(`ALTER TABLE inventory ADD COLUMN ${col}`).run().catch(() => {});
   }
@@ -1425,12 +1425,13 @@ function buildBotContext(d) {
   const inWin = (o, a, b) => { const t = Number(o.first_seen) || 0; return t > now - a && t <= now - b; };
   const last7 = orders.filter((o) => inWin(o, 7 * 864e5, 0)).length, prev7 = orders.filter((o) => inWin(o, 14 * 864e5, 7 * 864e5)).length;
   if (last7 || prev7) L.push(`- VELOCITY: pichhle 7 din ${last7} naye order, usse pehle 7 din ${prev7}. ${last7 > prev7 ? "Upar ja raha" : last7 < prev7 ? "Neeche — dekho kyun" : "Flat"}.`);
-  // SETTLEMENT (payout) — Kirana har hafta Mon-Sun delivered ka agle Thursday deta hai
+  // SETTLEMENT (payout) — Kirana har hafta Mon-Sun delivered ka agle Thursday deta hai; settled = payout-id se exact
   const settle = d.settlement;
-  if (settle && settle.weeks && settle.weeks.length) {
-    const fmtW = (w) => { const s = new Date(w.weekStart + 5.5 * 3600e3), e = new Date(w.weekEnd + 5.5 * 3600e3), p = new Date(w.payDate + 5.5 * 3600e3); const dd = (x) => x.getUTCDate() + " " + ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][x.getUTCMonth()]; return `${dd(s)}–${dd(e)} (payout ${dd(p)})`; };
-    const tag = (w) => w.hasPayout ? (w.breakdownExact ? "EXACT" : "EXACT-net") : "PROJECTED";
-    L.push(`- SETTLEMENT/PAYOUT (har hafta Mon–Sun delivered ka agle Thursday milta hai; A=Kirana API se exact): ` + settle.weeks.slice(0, 4).map((w) => `${fmtW(w)} → ${w.orders} order, settlement ${rupee(w.roundSettle)}${w.tds || w.tcs ? `, −TDS ${rupee(w.tds)} −TCS ${rupee(w.tcs)}` : ""}${w.cancelFee ? ` −cancel ${rupee(w.cancelFee)}` : ""} → NET ${rupee(w.net)}${w.utr ? ` (UTR ${w.utr})` : ""} [${tag(w)}]`).join(" ; ") + `. PROJECTED week abhi settle nahi hua; EXACT Kirana payout API se. ${settle.learned ? "Projection uploaded data se calibrated." : ""}`);
+  if (settle && (settle.payouts || settle.pending)) {
+    const MONN = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    const dd = (ms) => { const x = new Date(ms + 5.5 * 3600e3); return x.getUTCDate() + " " + MONN[x.getUTCMonth()]; };
+    if (settle.pending) L.push(`- SETTLEMENT PENDING (ye delivered orders abhi kisi payout me nahi — agle Thursday ${dd(settle.pending.payDate)} ke aaspaas settle honge, PROJECTED): ${settle.pending.count} order, gross ${rupee(settle.pending.gross)}, est −commission ${rupee(settle.pending.roundComm)} −shipping ${rupee(settle.pending.roundShip)} −COD ${rupee(settle.pending.roundCod)} −GST ${rupee(settle.pending.roundGst)} → projected settlement ~${rupee(settle.pending.roundSettle)} (TDS/TCS abhi nahi; estimate hai).`);
+    if (settle.payouts && settle.payouts.length) L.push(`- SETTLED PAYOUTS (Kirana se EXACT, payout-id se): ` + settle.payouts.slice(0, 4).map((w) => `${dd(w.weekStart)}–${dd(w.weekEnd)} (paid ${dd(w.payDate)}) → ${w.orderCount} order, settlement ${rupee(w.roundSettle)}${w.tds || w.tcs ? `, −TDS ${rupee(w.tds)} −TCS ${rupee(w.tcs)}` : ""}${w.cancelFee ? ` −cancel ${rupee(w.cancelFee)}` : ""} → NET ${rupee(w.net)}${w.utr ? ` (UTR ${w.utr})` : ""}`).join(" ; ") + `.`);
   }
 
   const inv = (d.inventory?.rows || []);
@@ -1888,62 +1889,68 @@ function deliveredTs(o) {
 }
 // COD fee: ₹20 ya 1% (jo zyada), >₹2000 pe 1%; prepaid 0
 function estCodFee(amount, payment) { if (!/cod/i.test(payment || "")) return 0; return amount > 2000 ? Math.round(amount * 0.01) : 20; }
-// Settlement compute: C (projection) + B (uploaded exact) merge. Learning: uploaded data se avg commission%/shipping.
+// charge columns Excel me NEGATIVE hote hain (deduction) — hamesha magnitude (positive) lo
+function pos(v) { return Math.abs(nz(v)); }
+// Settlement: SETTLED payouts Kirana se group-by-PAYOUT-ID (exact, per-order), + PENDING bucket (delivered par abhi settle nahi — projected).
 async function computeSettlement(env) {
   await ensureDetailCol(env);
-  const orders = (await env.DB.prepare("SELECT id,status,amount,payment,history,updated_at,first_seen FROM orders").all()).results;
-  const fin = {}; try { for (const r of (await env.DB.prepare("SELECT * FROM fin_orders").all()).results) fin[String(r.order_id)] = r; } catch (_) {}
-  const pay = {}; try { for (const r of (await env.DB.prepare("SELECT * FROM fin_payouts").all()).results) pay[r.week_start] = r; } catch (_) {}
-  // LEARN from uploaded exact orders (zyada precise projection)
-  let sInv = 0, sComm = 0, sShip = 0, nShip = 0, sTdsTcs = 0, sSettle = 0;
-  for (const k in fin) { const f = fin[k]; if (f.invoice_val > 0) { sInv += f.invoice_val; sComm += f.commission || 0; } if (f.shipping != null) { sShip += f.shipping || 0; nShip++; } }
-  for (const k in pay) { const p = pay[k]; sTdsTcs += (p.tds || 0) + (p.tcs || 0); sSettle += p.settlement || 0; }
-  const commRate = sInv > 0 ? sComm / sInv : 0.08;           // seekha ya default 8%
-  const avgShip = nShip > 0 ? sShip / nShip : 70;            // seekha ya default ₹70/order
-  const tdsTcsRate = sSettle > 0 ? sTdsTcs / sSettle : 0.015; // seekha ya ~1.5%
+  const orders = (await env.DB.prepare("SELECT id,status,amount,payment,history,updated_at,first_seen,customer,detail FROM orders").all()).results;
+  let finRows = []; try { finRows = (await env.DB.prepare("SELECT * FROM fin_orders").all()).results; } catch (_) {}
+  let payRows = []; try { payRows = (await env.DB.prepare("SELECT * FROM fin_payouts").all()).results; } catch (_) {}
+  // fin_orders ko payout_id se index karo + settled order-id set
+  const finByPayout = {}, settledIds = new Set();
+  for (const r of finRows) if (r.payout_id) { (finByPayout[String(r.payout_id)] || (finByPayout[String(r.payout_id)] = [])).push(r); settledIds.add(String(r.order_id)); }
+  // LEARN projection rates from settled fin_orders (abs)
+  let sInv = 0, sComm = 0, sShip = 0, nShip = 0;
+  for (const r of finRows) { if (!r.payout_id) continue; if (nz(r.invoice_val) > 0) { sInv += pos(r.invoice_val); sComm += pos(r.commission); } if (r.shipping != null) { sShip += pos(r.shipping); nShip++; } }
+  const commRate = sInv > 0 ? sComm / sInv : 0.08;
+  const avgShip = nShip > 0 ? sShip / nShip : 70;
   const learned = nShip > 0;
-  // group delivered orders by payout week
-  const wk = {};
-  for (const o of orders) {
-    if (!/deliver/i.test(o.status || "") || /rto/i.test(o.status || "")) continue;
-    const t = deliveredTs(o); if (!t) continue;
-    const key = weekKeyOf(t);
-    const w = wk[key] || (wk[key] = { key, orders: 0, gross: 0, commission: 0, shipping: 0, cod: 0, gstFees: 0, penalty: 0, rebate: 0, settlement: 0, exactOrders: 0 });
-    w.orders++;
-    const f = fin[String(o.id)];
-    if (f && f.final_amt > 0) { // EXACT (B) — settled order (not-yet-settled rows ka final 0 hota hai, unhe projection se karo)
-      w.exactOrders++;
-      w.gross += f.invoice_val || 0; w.commission += f.commission || 0; w.shipping += f.shipping || 0; w.cod += f.cod_fee || 0;
-      w.gstFees += f.gst_fees || 0; w.penalty += f.late_penalty || 0; w.rebate += f.early_rebate || 0; w.settlement += f.final_amt || 0;
-    } else { // PROJECTION (C)
-      const inv = Number(o.amount) || 0; const comm = inv * commRate; const ship = avgShip; const cod = estCodFee(inv, o.payment);
-      const gst = 0.18 * (comm + ship + cod); const net = inv - comm - ship - cod - gst;
-      w.gross += inv; w.commission += comm; w.shipping += ship; w.cod += cod; w.gstFees += gst; w.settlement += net;
-    }
-  }
-  // payout wale weeks jo delivered-grouping me nahi aaye (date mismatch) — unko bhi add karo
-  for (const key in pay) if (!wk[key]) wk[key] = { key, orders: 0, gross: 0, commission: 0, shipping: 0, cod: 0, gstFees: 0, penalty: 0, rebate: 0, settlement: 0, exactOrders: 0 };
-  const weeks = Object.values(wk).map((w) => {
-    const ms = keyToMs(w.key); const sun = ms + 6 * 864e5; const payDate = ms + 10 * 864e5;
-    const p = pay[w.key];
-    const breakdownExact = w.orders > 0 && w.exactOrders === w.orders; // per-order commission/shipping split known (B)
-    // settlement + deductions: payout (A) se EXACT, warna projection
-    const settlement = p ? nz(p.settlement) : w.settlement;
-    const tds = p ? nz(p.tds) : w.settlement * (tdsTcsRate * 0.25);
-    const tcs = p ? nz(p.tcs) : w.settlement * (tdsTcsRate * 0.75);
-    const cancelFee = p ? nz(p.cancel_fee) : 0;
-    const other = p ? nz(p.other) : 0;
-    const net = p ? (p.net_paid != null ? nz(p.net_paid) : settlement - tds - tcs - cancelFee - other) : settlement - tds - tcs - cancelFee;
-    const orders = p && p.order_count ? p.order_count : w.orders;
+
+  // ===== SETTLED PAYOUTS (exact) — API payout + per-order from Excel grouped by payout_code =====
+  const payouts = payRows.map((p) => {
+    const code = p.payout_code || null;
+    const ords = ((code && finByPayout[code]) ? finByPayout[code] : []).map((r) => ({
+      id: String(r.order_id), closed: r.closed_date || null, invoice: pos(r.invoice_val),
+      commission: pos(r.commission), shipping: pos(r.shipping), cod: pos(r.cod_fee), gst: pos(r.gst_fees),
+      penalty: pos(r.late_penalty), rebate: pos(r.early_rebate), final: nz(r.final_amt), zone: r.zone || null, weight: nz(r.weight_charged),
+    })).sort((a, b) => b.final - a.final);
+    const ms = keyToMs(p.week_start); const sun = ms + 6 * 864e5; const payDate = ms + 10 * 864e5;
+    const settlement = nz(p.settlement), tds = nz(p.tds), tcs = nz(p.tcs), cancel = nz(p.cancel_fee), other = nz(p.other);
+    const net = p.net_paid != null ? nz(p.net_paid) : settlement - tds - tcs - cancel - other;
+    const agg = ords.reduce((a, o) => { a.gross += o.invoice; a.commission += o.commission; a.shipping += o.shipping; a.cod += o.cod; a.gst += o.gst; a.penalty += o.penalty; a.rebate += o.rebate; return a; }, { gross: 0, commission: 0, shipping: 0, cod: 0, gst: 0, penalty: 0, rebate: 0 });
     return {
-      key: w.key, weekStart: ms, weekEnd: sun, payDate, orders, settlement, tds, tcs, cancelFee, other, net,
-      gross: w.gross, commission: w.commission, shipping: w.shipping, cod: w.cod, gstFees: w.gstFees,
-      hasPayout: !!p, breakdownExact, utr: p ? p.utr : null, acct: p ? p.acct : null, status: p ? p.status : null,
-      roundComm: Math.round(w.commission), roundShip: Math.round(w.shipping), roundCod: Math.round(w.cod),
-      roundGst: Math.round(w.gstFees), roundPen: Math.round(w.penalty), roundReb: Math.round(w.rebate), roundSettle: Math.round(settlement),
+      payout_code: code, weekStart: ms, weekEnd: sun, payDate, settlement, tds, tcs, cancelFee: cancel, other, net,
+      orderCount: p.order_count || ords.length, utr: p.utr || null, acct: p.acct || null, status: p.status || null,
+      hasOrders: ords.length > 0, orders: ords, exact: true,
+      gross: agg.gross, commission: agg.commission, shipping: agg.shipping, cod: agg.cod, gstFees: agg.gst, penalty: agg.penalty, rebate: agg.rebate,
+      roundComm: Math.round(agg.commission), roundShip: Math.round(agg.shipping), roundCod: Math.round(agg.cod), roundGst: Math.round(agg.gst), roundPen: Math.round(agg.penalty), roundReb: Math.round(agg.rebate), roundSettle: Math.round(settlement),
     };
   }).sort((a, b) => b.weekStart - a.weekStart);
-  return { weeks, learned, commRate, avgShip, now: Date.now() };
+
+  // ===== PENDING (delivered par abhi kisi payout me nahi) — projected, per order =====
+  const cutoff = payouts.length ? Math.max.apply(null, payouts.map((p) => p.weekEnd)) : 0; // iss tareekh tak ke delivered already paid
+  const pend = [];
+  for (const o of orders) {
+    if (!/deliver/i.test(o.status || "") || /rto/i.test(o.status || "")) continue;
+    if (settledIds.has(String(o.id))) continue;
+    const t = deliveredTs(o);
+    if (cutoff && t && t <= cutoff) continue; // paid week me aa gaya tha
+    const inv = Number(o.amount) || 0; const comm = inv * commRate; const ship = avgShip; const cod = estCodFee(inv, o.payment); const gst = 0.18 * (comm + ship + cod);
+    let cust = o.customer || ""; try { const dd = JSON.parse(o.detail || "{}"); cust = dd.customer || cust; } catch (_) {}
+    pend.push({ id: String(o.id), closed: t ? new Date(t + IST_OFF).toISOString().slice(0, 10) : null, customer: cust, invoice: inv, commission: comm, shipping: ship, cod, gst, final: inv - comm - ship - cod - gst, projected: true });
+  }
+  pend.sort((a, b) => b.final - a.final);
+  const pa = pend.reduce((a, o) => { a.gross += o.invoice; a.commission += o.commission; a.shipping += o.shipping; a.cod += o.cod; a.gst += o.gst; a.settlement += o.final; return a; }, { gross: 0, commission: 0, shipping: 0, cod: 0, gst: 0, settlement: 0 });
+  // agla payout Thursday (aaj ke hafte ka Sunday+4)
+  const nowMs = Date.now(); const wkMs = weekMonday(nowMs);
+  const pending = pend.length ? {
+    count: pend.length, gross: pa.gross, commission: pa.commission, shipping: pa.shipping, cod: pa.cod, gstFees: pa.gst, settlement: pa.settlement,
+    roundComm: Math.round(pa.commission), roundShip: Math.round(pa.shipping), roundCod: Math.round(pa.cod), roundGst: Math.round(pa.gst), roundSettle: Math.round(pa.settlement),
+    payDate: wkMs + 10 * 864e5, orders: pend, projected: true,
+  } : null;
+
+  return { pending, payouts, learned, commRate, avgShip, now: Date.now() };
 }
 
 // A: Kirana finance payouts API se EXACT weekly payout pull karke fin_payouts me daalo (worker ki apni cookie se)
@@ -1972,8 +1979,8 @@ async function fetchFinance(env) {
     const sumCat = (re) => adj.filter((a) => re.test(String(a.category || a.label || ""))).reduce((s, a) => s + Math.abs(nz(a.amount)), 0);
     const tds = sumCat(/tds/i), tcs = sumCat(/tcs/i), cancel = sumCat(/cancel/i);
     const other = Math.max(0, Math.abs(nz(p.adjustments_amount)) - tds - tcs - cancel);
-    st.push(env.DB.prepare(`INSERT OR REPLACE INTO fin_payouts(week_start,settlement,tds,tcs,cancel_fee,other,net_paid,pay_date,utr,order_count,acct,status,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`)
-      .bind(key, nz(p.settlement_amount), tds, tcs, cancel, other, nz(p.amount != null ? p.amount : p.paid_amount), p.transferred_on || p.settlement_date || null, p.utr || null, Math.round(nz(p.order_count)) || 0, p.account_last4 ? "••••" + p.account_last4 : null, p.status || null, now));
+    st.push(env.DB.prepare(`INSERT OR REPLACE INTO fin_payouts(week_start,settlement,tds,tcs,cancel_fee,other,net_paid,pay_date,utr,order_count,acct,status,payout_code,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+      .bind(key, nz(p.settlement_amount), tds, tcs, cancel, other, nz(p.amount != null ? p.amount : p.paid_amount), p.transferred_on || p.settlement_date || null, p.utr || null, Math.round(nz(p.order_count)) || 0, p.account_last4 ? "••••" + p.account_last4 : null, p.status || null, p.payout_code || null, now));
     n++;
   }
   for (let i = 0; i < st.length; i += 50) await env.DB.batch(st.slice(i, i + 50));
