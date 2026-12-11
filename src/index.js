@@ -359,6 +359,14 @@ async function route(req, env) {
     const n = (await env.DB.prepare("SELECT COUNT(*) c FROM orders WHERE repeat_of IS NOT NULL").first())?.c || 0;
     return Response.json({ ok: true, repeat_orders: n });
   }
+  // WEIGHT backfill — abhi saare missing weight bhar do (10/tick ka wait nahi). ?n=200 tak
+  if (p === "/api/enrich-weights") {
+    const n = Math.min(300, Math.max(1, Number(url.searchParams.get("n")) || 100));
+    let done = 0; for (let i = 0; i < n; i += 10) { const got = await enrichOrderItems(env, 10).catch(() => 0); done += got; if (!got) break; }
+    const withW = (await env.DB.prepare("SELECT COUNT(*) c FROM orders WHERE weight>0").first())?.c || 0;
+    const noW = (await env.DB.prepare("SELECT COUNT(*) c FROM orders WHERE weight IS NULL").first())?.c || 0;
+    return Response.json({ ok: true, processed: done, orders_with_weight: withW, still_missing: noW });
+  }
   // SETTLEMENT (C projection + B exact + A payout API merge) — live compute har request pe
   if (p === "/api/settlement") return Response.json(await computeSettlement(env));
   // REGIONS: demand/RTO geography
@@ -377,10 +385,10 @@ async function route(req, env) {
     if (!d) return Response.json({ error: "no-detail" });
     // weight/zone jaise fields ko surface karo (top-level + 1 level deep)
     const hits = {};
-    const scan = (obj, pre) => { for (const k in obj) { const v = obj[k]; if (/weight|zone|wt/i.test(k)) hits[pre + k] = v; if (v && typeof v === "object" && !Array.isArray(v) && pre.length < 60) scan(v, pre + k + "."); } };
-    try { hits["_package_details"] = (d.order_details && d.order_details.package_details) || null; } catch (_) {}
+    const scan = (obj, pre) => { if (!obj || typeof obj !== "object" || pre.length > 120) return; if (Array.isArray(obj)) { obj.forEach((v, i) => scan(v, pre + "[" + i + "]")); return; } for (const k in obj) { const v = obj[k]; if (/weight|zone|wt|package/i.test(k)) hits[pre + k] = (v && typeof v === "object") ? JSON.stringify(v).slice(0, 400) : v; scan(v, pre ? pre + "." + k : k); } };
     try { scan(d, ""); } catch (_) {}
-    return Response.json({ topKeys: Object.keys(d), orderDetailsKeys: d.order_details ? Object.keys(d.order_details) : null, weightZoneFields: hits });
+    let extracted = null; try { const l = await fetchOrderLines(env, id); extracted = l.weight; } catch (_) {}
+    return Response.json({ topKeys: Object.keys(d), orderDetailsKeys: d.order_details ? Object.keys(d.order_details) : null, package_details: (d.order_details && d.order_details.package_details) ?? d.package_details ?? null, weightFieldsFound: hits, extractedByTracker: extracted });
   }
   // B: Kirana monthly report Excel client-side parse hoke yahan JSON rows aayenge → fin_orders upsert
   if (p === "/api/settlement/upload" && post) {
@@ -811,10 +819,20 @@ async function fetchOrderLines(env, id) {
   } else {
     for (const c of cart) if (c && c.product_id != null) lines.push({ product_id: String(c.product_id), name: c.name || "", qty: Number(c.quantity) || 1 });
   }
-  // charged weight (order_details.package_details) — pending shipping estimate ke liye
-  const pkg = od.package_details || {};
-  lines.weight = num(pkg.charged_weight) ?? num(pkg.chargeable_weight) ?? num(pkg.charged_wt) ?? num(pkg.applied_weight) ?? num(pkg.billable_weight) ?? num(pkg.weight) ?? null;
+  // charged weight — order detail me jahaan bhi ho (path/array kuch bhi) deep-search; charged sabse pehle (shipping isi pe lagti hai)
+  lines.weight = deepWeight(d, /^charged[_ ]?(weight|wt)$/i) ?? deepWeight(d, /chargeable[_ ]?(weight|wt)$/i)
+    ?? deepWeight(d, /^(applied|billable)[_ ]?(weight|wt)$/i) ?? deepWeight(d, /^dead[_ ]?(weight|wt)$/i)
+    ?? deepWeight(d, /volumetric/i) ?? deepWeight(d, /(^|_)weight$/i) ?? null;
   return lines;
+}
+// order-detail me kisi bhi depth/array me pehla matching numeric weight (kg) — "3.0 kg" string bhi parse
+function parseKg(v) { if (v == null) return null; const n = typeof v === "number" ? v : parseFloat(String(v).replace(/[^0-9.]/g, "")); return isFinite(n) && n > 0 && n < 200 ? n : null; }
+function deepWeight(obj, keyRe, depth) {
+  depth = depth || 0; if (!obj || typeof obj !== "object" || depth > 9) return null;
+  if (Array.isArray(obj)) { for (const it of obj) { const r = deepWeight(it, keyRe, depth + 1); if (r != null) return r; } return null; }
+  for (const k in obj) { if (keyRe.test(k)) { const n = parseKg(obj[k]); if (n != null) return n; } }
+  for (const k in obj) { const v = obj[k]; if (v && typeof v === "object") { const r = deepWeight(v, keyRe, depth + 1); if (r != null) return r; } }
+  return null;
 }
 // Har order ke products (items) enrich karo — bot "kis order me kya" bata sake
 async function enrichOrderItems(env, limit) {
