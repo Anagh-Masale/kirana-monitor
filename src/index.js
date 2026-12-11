@@ -48,7 +48,7 @@ async function route(req, env) {
   if (p === "/manifest.webmanifest")
     return new Response(JSON.stringify({
       name: "Kirana Club Tracker", short_name: "KC Tracker", start_url: "/", display: "standalone",
-      background_color: "#F6F3EE", theme_color: "#C4623A",
+      background_color: "#FBF7F0", theme_color: "#C4623A",
       icons: [{ src: "/icon.png", sizes: "180x180", type: "image/png" }, { src: "/icon.svg", sizes: "any", type: "image/svg+xml", purpose: "any maskable" }],
     }), { headers: { "content-type": "application/manifest+json" } });
   if (p === "/icon.png")
@@ -2192,8 +2192,45 @@ async function pushNotify(env, kind, title, body) {
 }
 
 const SW_JS = `
+const KC_CACHE = "kc-shell-v1";
+const KC_STATIC = ["/icon.png", "/icon.svg", "/manifest.webmanifest"];
 self.addEventListener("install", () => self.skipWaiting());
-self.addEventListener("activate", (e) => e.waitUntil(self.clients.claim()));
+self.addEventListener("activate", (e) => e.waitUntil((async () => {
+  const keys = await caches.keys();
+  await Promise.all(keys.filter((k) => k !== KC_CACHE).map((k) => caches.delete(k)));
+  await self.clients.claim();
+})()));
+// App turant khule: shell cache se instant, fresh background me (stale-while-revalidate). Blank/black screen khatam.
+self.addEventListener("fetch", (e) => {
+  const req = e.request;
+  if (req.method !== "GET") return;
+  let url; try { url = new URL(req.url); } catch (_) { return; }
+  if (url.origin !== self.location.origin) return;
+  if (url.pathname.startsWith("/api/")) return; // live data: hamesha network
+  if (KC_STATIC.indexOf(url.pathname) !== -1) { // icons/manifest: cache-first
+    e.respondWith((async () => {
+      const c = await caches.open(KC_CACHE);
+      const hit = await c.match(url.pathname);
+      if (hit) { e.waitUntil(fetch(req).then((r) => { if (r && r.ok) c.put(url.pathname, r.clone()); }).catch(() => {})); return hit; }
+      try { const r = await fetch(req); if (r && r.ok) c.put(url.pathname, r.clone()); return r; } catch (_) { return Response.error(); }
+    })());
+    return;
+  }
+  const isDoc = req.mode === "navigate" || (req.headers.get("accept") || "").indexOf("text/html") !== -1;
+  if (isDoc) { // dashboard shell: stale-while-revalidate (single page @ /)
+    e.respondWith((async () => {
+      const c = await caches.open(KC_CACHE);
+      const hit = await c.match("/__shell");
+      const net = fetch(req).then((r) => {
+        if (r && r.status === 200 && (r.headers.get("content-type") || "").indexOf("text/html") !== -1) c.put("/__shell", r.clone());
+        return r;
+      }).catch(() => null);
+      if (hit) { e.waitUntil(net); return hit; }       // cache hai → instant, fresh bg me
+      const r = await net; return r || (await c.match("/__shell")) || Response.error();
+    })());
+    return;
+  }
+});
 self.addEventListener("push", (e) => {
   e.waitUntil((async () => {
     let n = { id: Date.now(), kind: "change", title: "Kirana Club update", body: "Dashboard kholiye" };

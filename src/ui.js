@@ -314,7 +314,8 @@ footer{margin-top:28px;display:flex;gap:10px;flex-wrap:wrap;justify-content:flex
 .stars{color:#E0A100;font-size:18px;letter-spacing:2px}
 `;
 
-const page = (title, body, refresh = false) => `<!doctype html><html lang="en"><head><meta charset="utf-8">
+const page = (title, body, refresh = false) => `<!doctype html><html lang="en" style="background:#FBF7F0"><head><meta charset="utf-8">
+<style>html,body{background:#FBF7F0}</style>
 <meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">
 <link rel="manifest" href="/manifest.webmanifest"><meta name="theme-color" content="#C4623A">
 <meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes">
