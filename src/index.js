@@ -361,6 +361,8 @@ async function route(req, env) {
   }
   // SETTLEMENT (C projection + B exact + A payout API merge) — live compute har request pe
   if (p === "/api/settlement") return Response.json(await computeSettlement(env));
+  // REGIONS: demand/RTO geography
+  if (p === "/api/regions") return Response.json(await computeRegions(env));
   // A: Kirana finance payouts API se exact weekly payout abhi sync karo (manual trigger; warna har ~2 ghante auto)
   if (p === "/api/settlement/sync") { const r = await fetchFinance(env).catch((e) => ({ ok: false, reason: String(e) })); return Response.json(r); }
   // DEBUG: ek order ka raw detail response — weight/zone field ka naam dhundhne ke liye
@@ -375,7 +377,8 @@ async function route(req, env) {
     if (!d) return Response.json({ error: "no-detail" });
     // weight/zone jaise fields ko surface karo (top-level + 1 level deep)
     const hits = {};
-    const scan = (obj, pre) => { for (const k in obj) { const v = obj[k]; if (/weight|zone|wt/i.test(k)) hits[pre + k] = v; if (v && typeof v === "object" && !Array.isArray(v) && pre.length < 12) scan(v, pre + k + "."); } };
+    const scan = (obj, pre) => { for (const k in obj) { const v = obj[k]; if (/weight|zone|wt/i.test(k)) hits[pre + k] = v; if (v && typeof v === "object" && !Array.isArray(v) && pre.length < 60) scan(v, pre + k + "."); } };
+    try { hits["_package_details"] = (d.order_details && d.order_details.package_details) || null; } catch (_) {}
     try { scan(d, ""); } catch (_) {}
     return Response.json({ topKeys: Object.keys(d), orderDetailsKeys: d.order_details ? Object.keys(d.order_details) : null, weightZoneFields: hits });
   }
@@ -808,15 +811,20 @@ async function fetchOrderLines(env, id) {
   } else {
     for (const c of cart) if (c && c.product_id != null) lines.push({ product_id: String(c.product_id), name: c.name || "", qty: Number(c.quantity) || 1 });
   }
+  // charged weight (order_details.package_details) — pending shipping estimate ke liye
+  const pkg = od.package_details || {};
+  lines.weight = num(pkg.charged_weight) ?? num(pkg.chargeable_weight) ?? num(pkg.charged_wt) ?? num(pkg.applied_weight) ?? num(pkg.billable_weight) ?? num(pkg.weight) ?? null;
   return lines;
 }
 // Har order ke products (items) enrich karo — bot "kis order me kya" bata sake
 async function enrichOrderItems(env, limit) {
-  const rows = (await env.DB.prepare("SELECT id FROM orders WHERE items IS NULL OR items='' ORDER BY CAST(id AS INTEGER) DESC LIMIT ?").bind(limit || 8).all()).results;
+  await ensureDetailCol(env);
+  const rows = (await env.DB.prepare("SELECT id FROM orders WHERE items IS NULL OR items='' OR weight IS NULL ORDER BY CAST(id AS INTEGER) DESC LIMIT ?").bind(limit || 8).all()).results;
   for (const o of rows) {
     const lines = await fetchOrderLines(env, o.id).catch(() => []);
     const s = lines.length ? lines.map((l) => `${l.name || "?"} ×${l.qty}`).join("; ") : "-";
-    await env.DB.prepare("UPDATE orders SET items=? WHERE id=?").bind(s, String(o.id)).run();
+    const w = (lines && lines.weight && lines.weight > 0) ? lines.weight : null;
+    await env.DB.prepare("UPDATE orders SET items=?, weight=COALESCE(?, weight) WHERE id=?").bind(s, w, String(o.id)).run();
   }
   return rows.length;
 }
@@ -1134,6 +1142,7 @@ async function ensureDetailCol(env) {
   try { await env.DB.prepare("ALTER TABLE orders ADD COLUMN detail TEXT").run(); } catch (_) {}
   try { await env.DB.prepare("ALTER TABLE orders ADD COLUMN repeat_of TEXT").run(); } catch (_) {}
   try { await env.DB.prepare("ALTER TABLE orders ADD COLUMN prior_rto TEXT").run(); } catch (_) {}
+  try { await env.DB.prepare("ALTER TABLE orders ADD COLUMN weight REAL").run(); } catch (_) {}
   detailColReady = true;
 }
 
@@ -1920,7 +1929,7 @@ function median(arr) { if (!arr || !arr.length) return 0; const a = arr.slice().
 // Settlement: SETTLED payouts Kirana se group-by-PAYOUT-ID (exact, per-order), + PENDING bucket (delivered par abhi settle nahi — projected).
 async function computeSettlement(env) {
   await ensureDetailCol(env);
-  const orders = (await env.DB.prepare("SELECT id,status,amount,payment,history,updated_at,first_seen,customer,detail FROM orders").all()).results;
+  const orders = (await env.DB.prepare("SELECT id,status,amount,payment,history,updated_at,first_seen,customer,detail,weight FROM orders").all()).results;
   let finRows = []; try { finRows = (await env.DB.prepare("SELECT * FROM fin_orders").all()).results; } catch (_) {}
   let payRows = []; try { payRows = (await env.DB.prepare("SELECT * FROM fin_payouts").all()).results; } catch (_) {}
   // fin_orders ko payout_id se index karo + settled order-id set
@@ -1928,7 +1937,7 @@ async function computeSettlement(env) {
   for (const r of finRows) if (r.payout_id) { (finByPayout[String(r.payout_id)] || (finByPayout[String(r.payout_id)] = [])).push(r); settledIds.add(String(r.order_id)); }
   // DB orders ka state + weight index (zone/weight pending orders ke liye)
   const dbState = {}, dbWeight = {};
-  for (const o of orders) { try { const dd = JSON.parse(o.detail || "{}"); if (dd.state) dbState[String(o.id)] = String(dd.state).trim().toLowerCase(); if (dd.weight && dd.weight > 0) dbWeight[String(o.id)] = Number(dd.weight); } catch (_) {} }
+  for (const o of orders) { if (o.weight && o.weight > 0) dbWeight[String(o.id)] = Number(o.weight); try { const dd = JSON.parse(o.detail || "{}"); if (dd.state) dbState[String(o.id)] = String(dd.state).trim().toLowerCase(); if (!dbWeight[String(o.id)] && dd.weight > 0) dbWeight[String(o.id)] = Number(dd.weight); } catch (_) {} }
   // LEARN from settled fin_orders (abs): commission rate + shipping ko (zone × weight-band) se, aapke asli data se — v1/v2 card khud adjust
   let sInv = 0, sComm = 0, sShip = 0, nShip = 0;
   const shipZB = {}, zoneByStateCnt = {}, zoneAvg = {};
@@ -2012,6 +2021,20 @@ async function computeSettlement(env) {
   } : null;
 
   return { pending, payouts, learned, commRate, avgShip, now: Date.now() };
+}
+
+// REGIONS: state/city/area wise orders, sales (delivered), RTO — demand + RTO map ke liye
+function titleCase(s) { s = String(s || "").trim(); if (!s) return ""; return s.toLowerCase().replace(/\b\w/g, (c) => c.toUpperCase()); }
+async function computeRegions(env) {
+  await ensureDetailCol(env);
+  const orders = (await env.DB.prepare("SELECT amount,status,detail FROM orders").all()).results;
+  const parsed = orders.map((o) => { let d = {}; try { d = JSON.parse(o.detail || "{}"); } catch (_) {} return { amt: Number(o.amount) || 0, st: o.status || "", state: titleCase(d.state), city: titleCase(d.city), area: titleCase(d.district || d.area || "") }; });
+  const agg = (key) => {
+    const m = {};
+    for (const o of parsed) { const k = o[key]; if (!k) continue; const e = m[k] || (m[k] = { name: k, orders: 0, sales: 0, delivered: 0, rto: 0, pending: 0 }); e.orders++; if (/rto|return|reject|undeliver/i.test(o.st)) e.rto++; else if (/deliver/i.test(o.st)) { e.delivered++; e.sales += o.amt; } else e.pending++; }
+    return Object.values(m).map((e) => ({ ...e, rtoPct: e.orders ? Math.round(e.rto / e.orders * 100) : 0, roundSales: Math.round(e.sales) })).sort((a, b) => b.orders - a.orders);
+  };
+  return { byState: agg("state"), byCity: agg("city"), byArea: agg("area"), total: parsed.length, now: Date.now() };
 }
 
 // A: Kirana finance payouts API se EXACT weekly payout pull karke fin_payouts me daalo (worker ki apni cookie se)

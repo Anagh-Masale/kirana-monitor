@@ -184,6 +184,17 @@ footer{margin-top:28px;display:flex;gap:10px;flex-wrap:wrap;justify-content:flex
 .pochev{color:var(--muted,#9a8c78);font-size:12px}
 .pobody{padding:0 15px 15px}
 .dinp{font-size:12px;padding:5px 7px;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--ink)}
+.rgrow{display:grid;grid-template-columns:120px 1fr auto;align-items:center;gap:8px;font-size:12.5px;padding:3px 0}
+.rglab{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:600}
+.rgval{font-weight:700;white-space:nowrap;font-variant-numeric:tabular-nums}
+.indmap{width:100%;max-width:360px;height:auto;display:block;margin:4px auto}
+.rghirow{display:flex;gap:10px;flex-wrap:wrap;margin-bottom:12px}
+.rgchip{flex:1;min-width:150px;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:10px 13px}
+.rgchip.bad{border-color:#f1ccb3;background:#fcefe7}
+.totop{position:fixed;left:18px;bottom:28px;z-index:56;width:44px;height:44px;border-radius:50%;border:none;background:rgba(30,25,20,.42);color:#fff;font-size:20px;font-weight:700;cursor:pointer;backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);box-shadow:0 4px 14px rgba(0,0,0,.18);opacity:0;transform:translateY(10px);pointer-events:none;transition:opacity .25s ease,transform .25s ease}
+.totop.show{opacity:1;transform:translateY(0);pointer-events:auto}
+.totop:hover{background:rgba(30,25,20,.62)}
+@media(max-width:620px){.rgrow{grid-template-columns:92px 1fr auto}}
 .scrolllist{max-height:68vh;overflow:auto;margin:0 -8px}
 .lead{list-style:none;margin:0;padding:0}
 .lead li{display:grid;grid-template-columns:26px 1fr auto;gap:10px;padding:11px 2px;border-bottom:1px solid var(--line);align-items:center}
@@ -430,7 +441,7 @@ function fmtISO(s){if(!s)return"";var m=/(\\d{4})-(\\d{2})-(\\d{2})T(\\d{2}):(\\
 function toggleMenu(open){var m=document.getElementById("menu");if(m)m.classList[open?"add":"remove"]("show");}
 function showSec(s){document.querySelectorAll(".sec").forEach(function(e){e.classList.toggle("on",e.id==="sec-"+s);});
   document.querySelectorAll(".menu .panel a").forEach(function(a){a.classList.toggle("on",a.dataset.sec===s);});
-  try{localStorage.setItem("kcsec",s);}catch(_){}toggleMenu(0);window.scrollTo(0,0);if(s==="cards"&&typeof loadAssetsForCards==="function")loadAssetsForCards();if(typeof collapseAllPayouts==="function")collapseAllPayouts();if(s==="settlement"&&typeof loadSettlement==="function")loadSettlement();}
+  try{localStorage.setItem("kcsec",s);}catch(_){}toggleMenu(0);window.scrollTo(0,0);if(s==="cards"&&typeof loadAssetsForCards==="function")loadAssetsForCards();if(typeof collapseAllPayouts==="function")collapseAllPayouts();if(s==="settlement"&&typeof loadSettlement==="function")loadSettlement();if(s==="regions"&&typeof loadRegions==="function")loadRegions();}
 function filterOrders(el,st){document.querySelectorAll("#sec-orders .fchip").forEach(function(c){c.classList.toggle("on",c===el);});
   document.querySelectorAll("#obody tr").forEach(function(r){var show=!st||(st==="__repeat__"?r.dataset.rep==="1":r.dataset.st===st);r.style.display=show?"":"none";});}
 try{var _s=localStorage.getItem("kcsec");if(_s&&document.getElementById("sec-"+_s))showSec(_s);}catch(_){}
@@ -663,6 +674,35 @@ async function uploadFinExcel(input){var f=input.files&&input.files[0];if(!f)ret
  }catch(err){msg.textContent="⚠️ Parse fail: "+err.message;}};
  rd.readAsArrayBuffer(f);input.value="";}
 function s2(v){return v==null?null:String(v).trim();}
+
+/* ===== Regions (demand & RTO geography) ===== */
+var ST_CENTROID={"andhra pradesh":[15.9,79.7],"arunachal pradesh":[28,94.7],"assam":[26.2,92.9],"bihar":[25.8,85.9],"chhattisgarh":[21.3,81.9],"goa":[15.4,74],"gujarat":[22.3,71.2],"haryana":[29.1,76.1],"himachal pradesh":[31.9,77.2],"jharkhand":[23.6,85.3],"karnataka":[15.3,75.7],"kerala":[10.5,76.3],"madhya pradesh":[23.5,78.5],"maharashtra":[19.7,75.7],"manipur":[24.7,93.9],"meghalaya":[25.5,91.4],"mizoram":[23.2,92.9],"nagaland":[26.1,94.5],"odisha":[20.9,85.1],"punjab":[31.1,75.3],"rajasthan":[27,74.2],"sikkim":[27.5,88.5],"tamil nadu":[11.1,78.7],"telangana":[17.9,79.6],"tripura":[23.8,91.7],"uttar pradesh":[26.8,80.9],"uttarakhand":[30.1,79.2],"west bengal":[22.9,87.9],"delhi":[28.6,77.2],"jammu and kashmir":[33.8,76.6],"ladakh":[34.2,77.6],"puducherry":[11.9,79.8],"chandigarh":[30.7,76.8],"andaman and nicobar islands":[11.7,92.7]};
+var ST_ALIAS={"orissa":"odisha","pondicherry":"puducherry","jammu & kashmir":"jammu and kashmir","nct of delhi":"delhi","new delhi":"delhi","uttaranchal":"uttarakhand"};
+function stKey(n){n=String(n||"").trim().toLowerCase();return ST_ALIAS[n]||n;}
+function proj(lat,lng){return [20+(lng-68)/30*360, 420-(lat-8)/29*400];}
+async function loadRegions(){var el=document.getElementById("regionsBody");if(!el)return;if(window._RGloaded&&!window._RGdirty)return;try{var r=await fetch("/api/regions");var d=await r.json();window._RG=d;window._RGloaded=true;window._RGdirty=false;renderRegions();}catch(e){el.innerHTML='<div class="card"><div class="sub">Regions load nahi hua. Dobara try karo.</div></div>';}}
+function rgSet(k,v){window[k]=v;renderRegions();}
+function renderRegions(){var d=window._RG;if(!d)return;var el=document.getElementById("regionsBody");var metric=window._rgMetric||"orders";var level=window._rgLevel||"state";
+ var list=level==="state"?d.byState:level==="city"?d.byCity:d.byArea;list=list||[];
+ if(!d.total){el.innerHTML='<div class="card"><div class="sub">Abhi order data nahi. Orders aane par demand map bharega.</div></div>';return;}
+ var val=function(e){return metric==="sales"?e.sales:metric==="rto"?e.rtoPct:e.orders;};
+ var sorted=list.slice().sort(function(a,b){return val(b)-val(a);});
+ var maxv=Math.max.apply(null,sorted.map(val).concat([1]));
+ var mt=function(k,l){return '<span class="fchip'+(metric===k?" on":"")+'" onclick="rgSet(\\'_rgMetric\\',\\''+k+'\\')">'+l+'</span>';};
+ var lt=function(k,l){return '<span class="fchip'+(level===k?" on":"")+'" onclick="rgSet(\\'_rgLevel\\',\\''+k+'\\')">'+l+'</span>';};
+ var ctrl='<div class="card" style="display:flex;gap:10px;flex-wrap:wrap;justify-content:space-between"><div class="filters" style="margin:0">'+mt("orders","Orders")+mt("sales","Sale ₹")+mt("rto","RTO %")+'</div><div class="filters" style="margin:0">'+lt("state","State")+lt("city","City")+lt("area","Area")+'</div></div>';
+ var mapCard='';
+ if(level==="state"){
+  var bubbles=d.byState.map(function(e){var c=ST_CENTROID[stKey(e.name)];if(!c)return "";var xy=proj(c[0],c[1]);var v=val(e);var base=metric==="rto"?e.orders:v;var r=Math.min(32,4+Math.sqrt(base)*(metric==="sales"?0.07:1.7));var col=metric==="rto"?"#d1495b":metric==="sales"?"#C4623A":"#2f8f57";var op=Math.max(0.3,Math.min(0.88,v/maxv));
+    return '<circle cx="'+xy[0].toFixed(0)+'" cy="'+xy[1].toFixed(0)+'" r="'+r.toFixed(1)+'" fill="'+col+'" opacity="'+op.toFixed(2)+'" stroke="#fff" stroke-width="0.8"><title>'+esc(e.name)+' — '+e.orders+' order, sale '+rup(e.sales)+', RTO '+e.rtoPct+'% ('+e.rto+')</title></circle>';}).join("");
+  mapCard='<div class="card"><div class="cbh">India map — '+(metric==="rto"?"RTO % (red bubbles)":metric==="sales"?"Sale (₹)":"Orders")+'</div><svg viewBox="0 0 400 440" class="indmap" preserveAspectRatio="xMidYMid meet">'+bubbles+'</svg><div class="sub">Bubble ka size = volume. Tap/hover karo detail. (Map state-level; city/area ke liye neeche ranking.)</div></div>';
+ }
+ var fmt=function(e){return metric==="sales"?rup(e.sales):metric==="rto"?e.rtoPct+"%":e.orders;};
+ var bars='<div class="card"><div class="cbh">'+(level==="state"?"State":level==="city"?"City":"Area")+'-wise — '+(metric==="rto"?"RTO %":metric==="sales"?"Sale":"Orders")+' (top 15)</div>'+(sorted.length?sorted.slice(0,15).map(function(e){var w=Math.max(2,Math.round(val(e)/maxv*100));return '<div class="rgrow"><div class="rglab">'+esc(e.name||"—")+'</div><div class="sbtrack"><div class="sbfill '+(metric==="rto"?"r":metric==="sales"?"g":"n")+'" style="width:'+w+'%"></div></div><div class="rgval">'+fmt(e)+'<span class="sub"> · '+e.orders+'o'+(e.rto?" · "+e.rto+" rto":"")+'</span></div></div>';}).join(""):'<div class="sub">Is level ka data nahi.</div>')+'</div>';
+ var topD=d.byState[0];var worst=d.byState.slice().filter(function(e){return e.orders>=3;}).sort(function(a,b){return b.rtoPct-a.rtoPct;})[0];var topC=d.byCity[0];
+ var hi='<div class="rghirow">'+(topD?'<div class="rgchip"><div class="sub">Sabse zyada demand (state)</div><b>'+esc(topD.name)+'</b> · '+topD.orders+' order · '+rup(topD.sales)+'</div>':'')+(topC?'<div class="rgchip"><div class="sub">Top city</div><b>'+esc(topC.name)+'</b> · '+topC.orders+' order</div>':'')+(worst?'<div class="rgchip bad"><div class="sub">Sabse zyada RTO (state, ≥3 order)</div><b>'+esc(worst.name)+'</b> · '+worst.rtoPct+'% ('+worst.rto+'/'+worst.orders+')</div>':'')+'</div>';
+ el.innerHTML=ctrl+hi+mapCard+bars;}
+window.addEventListener("scroll",function(){var b=document.getElementById("totop");if(b)b.classList.toggle("show",(window.scrollY||document.documentElement.scrollTop)>420);},{passive:true});
 async function linkOld(btn){var r=sRow(btn),sel=r.querySelector(".in-link"),from=sel&&sel.value;
  if(!from){alert("Pehle purana product chuniye");return;}
  var nm=sel.options[sel.selectedIndex].text;
@@ -1123,7 +1163,7 @@ export function dashboardPage(d, env, lang) {
   </div>
   <div class="menu" id="menu"><div class="bg" onclick="toggleMenu(0)"></div><div class="panel">
     <div class="mh"><div class="mark" style="width:30px;height:30px;border-radius:8px;font-size:11px">KC</div><b>${t("menu")}</b></div>
-    ${menuA("home", "🏠", t("home"), true)}${menuA("orders", "📦", t("orders"))}${stockMenu}${menuA("insights", "📊", t("insights"))}${menuA("ratings", "⭐", t("ratings"))}${menuA("settlement", "💰", "Settlement")}${menuA("cards", "🎁", "Gift Cards")}${menuA("settings", "⚙️", t("settings"))}
+    ${menuA("home", "🏠", t("home"), true)}${menuA("orders", "📦", t("orders"))}${stockMenu}${menuA("insights", "📊", t("insights"))}${menuA("ratings", "⭐", t("ratings"))}${menuA("regions", "🗺️", "Regions")}${menuA("settlement", "💰", "Settlement")}${menuA("cards", "🎁", "Gift Cards")}${menuA("settings", "⚙️", t("settings"))}
   </div></div>
   <div class="wrap">
   ${d.queued ? `<div class="banner demo"><b>Check shuru ho gaya.</b> 1–2 min mein naya data aayega.</div><script>setTimeout(()=>location.href="/",90000)</script>` : ""}
@@ -1169,6 +1209,12 @@ export function dashboardPage(d, env, lang) {
     <div class="card">${ratingsView(d, t)}</div>
   </div>
 
+  <div class="sec" id="sec-regions">
+    <h2 style="margin:0 0 4px">🗺️ Regions — demand & RTO</h2>
+    <div class="sub" style="margin-bottom:14px">Kis state/city/area me kitne order, kitna sale, aur kaha RTO jyada — India demand map + ranking.</div>
+    <div id="regionsBody"><div class="sub">Load ho raha…</div></div>
+  </div>
+
   <div class="sec" id="sec-settlement">
     <h2 style="margin:0 0 4px">💰 Settlement & Payout</h2>
     <div class="sub" style="margin-bottom:14px">Har hafta Mon–Sun ke delivered orders ka paisa agle Thursday aata hai. Yahan iss hafte ka projected payout + poora breakup (commission, shipping, COD, GST, TDS/TCS) + charts. Exact figure ke liye Kirana ka monthly report Excel upload karo.</div>
@@ -1199,6 +1245,7 @@ export function dashboardPage(d, env, lang) {
 
   </div>
 <div class="fabtip" id="fabtip">🤖 ${lang === "hi" ? "Poochhiye: kaunse order NDR/RTO hue, aaj ki sale, top product, kya out of stock hai" : "Ask: which orders are NDR/RTO, today's sale, top product, what's out of stock"}</div>
+<button class="totop" id="totop" onclick="window.scrollTo({top:0,behavior:'smooth'})" aria-label="Upar jaayein" title="Upar">↑</button>
 <button class="fab" id="fab" onclick="toggleChat()" aria-label="Assistant">🤖</button>
 <div class="chatpanel" id="chatpanel">
   <div class="chathead"><span>🤖 ${lang === "hi" ? "AI Assistant" : "AI Assistant"}</span><button type="button" onclick="toggleChat()" aria-label="Close">×</button></div>
