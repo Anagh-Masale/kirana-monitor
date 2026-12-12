@@ -668,7 +668,7 @@ async function loadDashboard(env) {
   const mkP = () => ({ orders: 0, value: 0, del: 0, dval: 0, tr: 0, tval: 0, rto: 0, rval: 0 });
   const oStats = { today: mkP(), yest: mkP(), week: mkP(), lweek: mkP(), month: mkP(), lmonth: mkP(), all: mkP() };
   for (const o of orders.results) {
-    const x = placedTs(o.placed_at, now); if (x == null) continue;
+    const x = orderDayTs(o, now); if (x == null) continue;
     const amt = Number(o.amount) || 0, cls = oClass(o.status);
     const add = (p) => { p.orders++; p.value += amt; if (cls === "del") { p.del++; p.dval += amt; } else if (cls === "rto") { p.rto++; p.rval += amt; } else { p.tr++; p.tval += amt; } };
     add(oStats.all);
@@ -1425,6 +1425,16 @@ function placedTs(s, nowTs) {
   let year = istNow.getUTCFullYear();
   if (mon > istNow.getUTCMonth()) year -= 1; // Dec jab abhi Jan → pichhla saal
   return Date.UTC(year, mon, day);
+}
+// order ka din (IST UTC-midnight) — placed_at "Mon DD" / ISO, warna first_seen (ms). Hamesha value deta hai.
+function orderDayTs(o, now) {
+  const t = placedTs(o.placed_at, now); if (t != null) return t;
+  let ms = null;
+  if (o.placed_at && /^\d{4}-\d{2}-\d{2}/.test(String(o.placed_at))) { const p = Date.parse(o.placed_at); if (!isNaN(p)) ms = p; }
+  if (ms == null && o.first_seen) ms = Number(o.first_seen);
+  if (ms == null || isNaN(ms)) return null;
+  const ist = new Date(ms + 5.5 * 3600000);
+  return Date.UTC(ist.getUTCFullYear(), ist.getUTCMonth(), ist.getUTCDate());
 }
 function istDay(ts) { const d = new Date(ts + 5.5 * 3600000); return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()); }
 
