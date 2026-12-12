@@ -436,6 +436,8 @@ async function route(req, env) {
     return new Response(null, { status: 303, headers: { location: "/", "set-cookie": `lang=${l}; Path=/; Max-Age=${365 * 86400}; SameSite=Lax` } });
   }
   if (p === "/") {
+    // cold start: pehle chhota animated splash (instant), phir asli dashboard (?full=1, fresh) swap
+    if (!url.searchParams.has("full")) return html(SPLASH_HTML);
     const lang = /(?:^|;\s*)lang=en/.test(req.headers.get("cookie") || "") ? "en" : "hi";
     return html(dashboardPage({ ...(await loadDashboard(env)), queued: url.searchParams.has("queued") }, env, lang));
   }
@@ -2220,8 +2222,50 @@ async function pushNotify(env, kind, title, body) {
   }
 }
 
+// Cold-start splash — instant, animated (Anagh branding + shoppers queue). Sirf cold start; warm session turant skip.
+const SPLASH_HTML = `<!doctype html><html lang="hi" style="background:#FBF7F0"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#FBF7F0"><title>Anagh Masale</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+html,body{height:100%;background:#FBF7F0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;overflow:hidden}
+.wrap{height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:24px;text-align:center}
+.brand{font-family:Georgia,"Times New Roman",serif;font-size:40px;font-weight:700;letter-spacing:1px;color:#C4623A;opacity:0;transform:translateY(12px);animation:rise .7s .1s ease forwards}
+.brand .m{color:#7a4a2b}
+.tag{margin-top:6px;font-size:13px;letter-spacing:3px;text-transform:uppercase;color:#a98f76;opacity:0;animation:fade .8s .5s ease forwards}
+.scene{position:relative;width:280px;height:70px;margin:34px 0 10px;overflow:hidden}
+.store{position:absolute;right:4px;top:50%;transform:translateY(-50%);font-size:40px;filter:drop-shadow(0 3px 4px rgba(0,0,0,.12))}
+.shopper{position:absolute;top:50%;font-size:26px;transform:translate(-40px,-50%);animation:walk 2.6s linear infinite}
+.shopper:nth-child(2){animation-delay:0s}
+.shopper:nth-child(3){animation-delay:.9s}
+.shopper:nth-child(4){animation-delay:1.8s}
+@keyframes walk{0%{transform:translate(-40px,-50%);opacity:0}12%{opacity:1}72%{opacity:1}88%{transform:translate(210px,-50%);opacity:0}100%{opacity:0}}
+.dots{display:flex;gap:7px;margin-top:8px}
+.dots i{width:8px;height:8px;border-radius:50%;background:#C4623A;opacity:.3;animation:blink 1.2s infinite}
+.dots i:nth-child(2){animation-delay:.2s}.dots i:nth-child(3){animation-delay:.4s}
+@keyframes blink{0%,100%{opacity:.25;transform:scale(.85)}40%{opacity:1;transform:scale(1)}}
+.load{margin-top:14px;font-size:13px;color:#a98f76;letter-spacing:.5px;opacity:0;animation:fade .8s .6s ease forwards}
+.cred{position:fixed;bottom:26px;left:0;right:0;text-align:center;font-size:11px;letter-spacing:1.5px;color:#c3b4a3;opacity:0;animation:fade 1s 1s ease forwards}
+@keyframes rise{to{opacity:1;transform:translateY(0)}}
+@keyframes fade{to{opacity:1}}
+</style></head>
+<body><div class="wrap">
+<div class="brand">अनघ <span class="m">Masale</span></div>
+<div class="tag">Premium Spices</div>
+<div class="scene"><span class="store">🏪</span><span class="shopper">🧍‍♂️</span><span class="shopper">🧍‍♀️</span><span class="shopper">🧍</span></div>
+<div class="dots"><i></i><i></i><i></i></div>
+<div class="load">Load ho raha hai…</div>
+</div>
+<div class="cred">Designed by Seamlyn</div>
+<script>
+(function(){var go=function(){location.replace("/?full=1");};
+try{if(sessionStorage.getItem("kc_warm")){go();return;}sessionStorage.setItem("kc_warm","1");}catch(e){}
+// cold start: animation ko ek frame paint hone do, phir asli dashboard load karo (wo aane tak splash dikhta rahega)
+setTimeout(go,260);})();
+</script></body></html>`;
+
 const SW_JS = `
-const KC_CACHE = "kc-shell-v2";
+const KC_CACHE = "kc-shell-v3";
 const KC_STATIC = ["/icon.png", "/icon.svg", "/manifest.webmanifest"];
 self.addEventListener("install", () => self.skipWaiting());
 self.addEventListener("activate", (e) => e.waitUntil((async () => {
@@ -2246,7 +2290,18 @@ self.addEventListener("fetch", (e) => {
     return;
   }
   const isDoc = req.mode === "navigate" || (req.headers.get("accept") || "").indexOf("text/html") !== -1;
-  if (isDoc) { // dashboard: NETWORK-FIRST — reload hamesha fresh data de; cache sirf offline fallback (stale nahi dikhega)
+  if (isDoc) {
+    const isSplash = url.pathname === "/" && url.search.indexOf("full") === -1;
+    if (isSplash) { // cold-start splash: CACHE-FIRST = instant animated screen (static, stale ok)
+      e.respondWith((async () => {
+        const c = await caches.open(KC_CACHE);
+        const hit = await c.match("/__splash");
+        if (hit) { e.waitUntil(fetch(req).then((r) => { if (r && r.ok) c.put("/__splash", r.clone()); }).catch(() => {})); return hit; }
+        try { const r = await fetch(req); if (r && r.status === 200) c.put("/__splash", r.clone()); return r; } catch (_) { return Response.error(); }
+      })());
+      return;
+    }
+    // asli dashboard (?full=1) + baaki docs: NETWORK-FIRST — reload hamesha fresh; cache sirf offline fallback
     e.respondWith((async () => {
       const c = await caches.open(KC_CACHE);
       try {
@@ -2254,7 +2309,7 @@ self.addEventListener("fetch", (e) => {
         if (r && r.status === 200 && (r.headers.get("content-type") || "").indexOf("text/html") !== -1) c.put("/__shell", r.clone());
         return r;
       } catch (_) {
-        return (await c.match("/__shell")) || Response.error(); // net down → last cached shell
+        return (await c.match("/__shell")) || Response.error();
       }
     })());
     return;
