@@ -199,6 +199,24 @@ footer{margin-top:28px;display:flex;gap:10px;flex-wrap:wrap;justify-content:flex
 .ptr .ptrc{margin-top:8px;background:rgba(30,25,20,.82);color:#fff;font-size:13px;font-weight:600;padding:6px 14px;border-radius:999px;box-shadow:0 4px 14px rgba(0,0,0,.2);-webkit-backdrop-filter:blur(4px);backdrop-filter:blur(4px)}
 .ptr .ptrc.spin::before{content:"";display:inline-block;width:12px;height:12px;margin-right:7px;border:2px solid #fff;border-top-color:transparent;border-radius:50%;vertical-align:-2px;animation:ptrspin .7s linear infinite}
 @keyframes ptrspin{to{transform:rotate(360deg)}}
+.operiod{padding:14px}
+.opchips{display:flex;gap:7px;overflow-x:auto;-webkit-overflow-scrolling:touch;padding-bottom:4px;margin-bottom:13px;scrollbar-width:none}
+.opchips::-webkit-scrollbar{display:none}
+.opchip{flex:0 0 auto;padding:6px 13px;border-radius:999px;background:#f0e9df;color:#6b5a48;font-size:13px;font-weight:600;cursor:pointer;white-space:nowrap;border:1px solid transparent;transition:background .15s}
+.opchip.on{background:var(--accent);color:#fff}
+.ostop{display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:13px}
+.osbig{font-size:26px;font-weight:800;color:#2a2017;line-height:1;font-family:Georgia,serif}
+.ossub{font-size:12px;color:#9a8972;margin-top:3px}
+.osgrid{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px}
+.oscell{border-radius:12px;padding:11px 8px;text-align:center;background:#f7f2ea}
+.oscell .osn{font-size:21px;font-weight:800;line-height:1}
+.oscell .osl{font-size:11px;margin-top:4px;color:#8a7762;font-weight:600}
+.oscell .osv{font-size:12px;margin-top:3px;color:#6b5a48;font-weight:700}
+.oscell.del{background:rgba(47,143,87,.12)}.oscell.del .osn{color:#2f8f57}
+.oscell.tr{background:rgba(196,98,58,.1)}.oscell.tr .osn{color:#C4623A}
+.oscell.rto{background:rgba(209,73,91,.12)}.oscell.rto .osn{color:#d1495b}
+.osbar{height:7px;border-radius:5px;background:#eee4d6;overflow:hidden;margin-top:13px}
+.osbarf{height:100%;background:#2f8f57;border-radius:5px;transition:width .35s ease}
 @media(max-width:620px){.rgrow{grid-template-columns:92px 1fr auto}}
 .scrolllist{max-height:68vh;overflow:auto;margin:0 -8px}
 .lead{list-style:none;margin:0;padding:0}
@@ -1226,8 +1244,35 @@ export function dashboardPage(d, env, lang) {
       <h2 style="margin:0">${t("orders")} <small>${totalAll ? `${t("allOrdersN")} ${totalAll[1]}` : ""}</small></h2>
       <form method="post" action="/run" style="margin:0"><button>${t("checkNow")}</button></form>
     </div>
+    <div class="card operiod">
+      <div class="opchips">
+        <span class="opchip on" data-k="week" onclick="oPeriod('week',this)">Is hafta</span>
+        <span class="opchip" data-k="today" onclick="oPeriod('today',this)">Aaj</span>
+        <span class="opchip" data-k="yest" onclick="oPeriod('yest',this)">Kal</span>
+        <span class="opchip" data-k="lweek" onclick="oPeriod('lweek',this)">Pichhla hafta</span>
+        <span class="opchip" data-k="month" onclick="oPeriod('month',this)">Is mahina</span>
+        <span class="opchip" data-k="lmonth" onclick="oPeriod('lmonth',this)">Pichhla mahina</span>
+        <span class="opchip" data-k="all" onclick="oPeriod('all',this)">Sab</span>
+      </div>
+      <div id="ostatbox"></div>
+    </div>
     <div class="card">${ordersTable}</div>
   </div>
+  <script>
+  window.KC_OSTATS=${JSON.stringify(d.orderStats || {})};
+  function oRup(n){return "₹"+Math.round(n||0).toLocaleString("en-IN");}
+  function oPeriod(k,el){var s=(window.KC_OSTATS||{})[k]||{orders:0,value:0,del:0,dval:0,tr:0,tval:0,rto:0,rval:0};
+   if(el){var ch=el.parentNode.querySelectorAll(".opchip");for(var i=0;i<ch.length;i++)ch[i].classList.remove("on");el.classList.add("on");}
+   var dpct=s.orders?Math.round(s.del/s.orders*100):0;var box=document.getElementById("ostatbox");if(!box)return;
+   box.innerHTML='<div class="ostop"><div><div class="osbig">'+s.orders+'</div><div class="ossub">order aaye</div></div><div style="text-align:right"><div class="osbig">'+oRup(s.value)+'</div><div class="ossub">total value</div></div></div>'
+    +'<div class="osgrid"><div class="oscell del"><div class="osn">'+s.del+'</div><div class="osl">Delivered</div><div class="osv">'+oRup(s.dval)+'</div></div>'
+    +'<div class="oscell tr"><div class="osn">'+s.tr+'</div><div class="osl">In-transit</div><div class="osv">'+oRup(s.tval)+'</div></div>'
+    +'<div class="oscell rto"><div class="osn">'+s.rto+'</div><div class="osl">RTO/Return</div><div class="osv">'+oRup(s.rval)+'</div></div></div>'
+    +'<div class="osbar"><div class="osbarf" style="width:'+dpct+'%"></div></div>'
+    +'<div class="ossub" style="margin-top:6px">Delivered <b>'+dpct+'%</b> · order <b>aane (place) ki date</b> ke hisaab se'+(k==="all"||k==="lmonth"?" (recent 300 tak)":"")+'</div>';
+  }
+  oPeriod('week');
+  </script>
 
   <div class="sec" id="sec-stock">
     <h2 style="margin:0 0 14px">🏷️ ${t("stock")}</h2>

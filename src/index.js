@@ -661,7 +661,26 @@ async function loadDashboard(env) {
   const totalSale = mSale != null ? mSale : ownSale;
   const orderCount = mOrders != null ? mOrders : ordersInPeriod;
   const dailyAvg = { avg: Math.round((orderCount / avgDays) * 10) / 10, orders: orderCount, days: avgDays, since: periodStart, totalSale, avgSale: Math.round(totalSale / avgDays) };
+  // ORDER STATS period-wise (order-date = placed_at ke hisaab se): total/delivered/transit/rto count+value
+  const dow = istN.getUTCDay(); const weekStart = todayStart - ((dow + 6) % 7) * 864e5; const lastWeekStart = weekStart - 7 * 864e5;
+  const yStart = todayStart - 864e5; const lmEnd = new Date(monthStart - 1); const lastMonthStart = Date.UTC(lmEnd.getUTCFullYear(), lmEnd.getUTCMonth(), 1);
+  const oClass = (s) => { s = String(s || ""); if (/rto|return|cancel|reject|undeliver/i.test(s)) return "rto"; if (/deliver/i.test(s)) return "del"; return "tr"; };
+  const mkP = () => ({ orders: 0, value: 0, del: 0, dval: 0, tr: 0, tval: 0, rto: 0, rval: 0 });
+  const oStats = { today: mkP(), yest: mkP(), week: mkP(), lweek: mkP(), month: mkP(), lmonth: mkP(), all: mkP() };
+  for (const o of orders.results) {
+    const x = placedTs(o.placed_at, now); if (x == null) continue;
+    const amt = Number(o.amount) || 0, cls = oClass(o.status);
+    const add = (p) => { p.orders++; p.value += amt; if (cls === "del") { p.del++; p.dval += amt; } else if (cls === "rto") { p.rto++; p.rval += amt; } else { p.tr++; p.tval += amt; } };
+    add(oStats.all);
+    if (x === todayStart) add(oStats.today);
+    if (x === yStart) add(oStats.yest);
+    if (x >= weekStart && x <= todayStart) add(oStats.week);
+    if (x >= lastWeekStart && x < weekStart) add(oStats.lweek);
+    if (x >= monthStart) add(oStats.month);
+    if (x >= lastMonthStart && x < monthStart) add(oStats.lmonth);
+  }
   return {
+    orderStats: oStats,
     now,
     dailyAvg,
     lastRun,
