@@ -1260,16 +1260,17 @@ export function dashboardPage(d, env, lang) {
   </div>
   <script>
   window.KC_OSTATS=${JSON.stringify(d.orderStats || {})};
+  window.KC_OTRANSIT=${JSON.stringify(d.orderTransit || { n: 0, val: 0 })};
   function oRup(n){return "₹"+Math.round(n||0).toLocaleString("en-IN");}
-  function oPeriod(k,el){var s=(window.KC_OSTATS||{})[k]||{orders:0,value:0,del:0,dval:0,tr:0,tval:0,rto:0,rval:0};
+  function oPeriod(k,el){var s=(window.KC_OSTATS||{})[k]||{placed:0,pval:0,del:0,dval:0,rto:0,rval:0,cancel:0,cval:0};var T=window.KC_OTRANSIT||{n:0,val:0};
    if(el){var ch=el.parentNode.querySelectorAll(".opchip");for(var i=0;i<ch.length;i++)ch[i].classList.remove("on");el.classList.add("on");}
-   var dpct=s.orders?Math.round(s.del/s.orders*100):0;var box=document.getElementById("ostatbox");if(!box)return;
-   box.innerHTML='<div class="ostop"><div><div class="osbig">'+s.orders+'</div><div class="ossub">order aaye</div></div><div style="text-align:right"><div class="osbig">'+oRup(s.value)+'</div><div class="ossub">total value</div></div></div>'
-    +'<div class="osgrid"><div class="oscell del"><div class="osn">'+s.del+'</div><div class="osl">Delivered</div><div class="osv">'+oRup(s.dval)+'</div></div>'
-    +'<div class="oscell tr"><div class="osn">'+s.tr+'</div><div class="osl">In-transit</div><div class="osv">'+oRup(s.tval)+'</div></div>'
-    +'<div class="oscell rto"><div class="osn">'+s.rto+'</div><div class="osl">RTO/Return</div><div class="osv">'+oRup(s.rval)+'</div></div></div>'
-    +'<div class="osbar"><div class="osbarf" style="width:'+dpct+'%"></div></div>'
-    +'<div class="ossub" style="margin-top:6px">Delivered <b>'+dpct+'%</b> · order <b>aane (place) ki date</b> ke hisaab se'+(k==="all"||k==="lmonth"?" (recent 300 tak)":"")+'</div>';
+   var conc=s.del+s.rto;var dpct=conc?Math.round(s.del/conc*100):0;var box=document.getElementById("ostatbox");if(!box)return;
+   box.innerHTML='<div class="ostop"><div><div class="osbig" style="color:#2f8f57">'+s.del+'</div><div class="ossub">deliver hue</div></div><div style="text-align:right"><div class="osbig" style="color:#2f8f57">'+oRup(s.dval)+'</div><div class="ossub">delivered value</div></div></div>'
+    +'<div class="osgrid"><div class="oscell" style="background:#f1ece3"><div class="osn" style="color:#2a2017">'+s.placed+'</div><div class="osl">Naye aaye</div><div class="osv">'+oRup(s.pval)+'</div></div>'
+    +'<div class="oscell rto"><div class="osn">'+s.rto+'</div><div class="osl">RTO/Return</div><div class="osv">'+oRup(s.rval)+'</div></div>'
+    +'<div class="oscell tr"><div class="osn">'+T.n+'</div><div class="osl">Transit (abhi)</div><div class="osv">'+oRup(T.val)+'</div></div></div>'
+    +(conc?'<div class="osbar"><div class="osbarf" style="width:'+dpct+'%"></div></div><div class="ossub" style="margin-top:6px">Is period conclude hue me se <b>'+dpct+'%</b> delivered':'<div class="ossub" style="margin-top:10px">')
+    +' · <b>Deliver/RTO</b> = is period me hue (delivery date) · <b>Naye aaye</b> = place hue'+(s.cancel?' · Cancelled '+s.cancel+' ('+oRup(s.cval)+')':'')+(k==="all"||k==="lmonth"?" · recent 300 tak":"")+'</div>';
   }
   oPeriod('week');
   </script>

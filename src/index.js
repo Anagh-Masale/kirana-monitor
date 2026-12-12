@@ -664,23 +664,30 @@ async function loadDashboard(env) {
   // ORDER STATS period-wise (order-date = placed_at ke hisaab se): total/delivered/transit/rto count+value
   const dow = istN.getUTCDay(); const weekStart = todayStart - ((dow + 6) % 7) * 864e5; const lastWeekStart = weekStart - 7 * 864e5;
   const yStart = todayStart - 864e5; const lmEnd = new Date(monthStart - 1); const lastMonthStart = Date.UTC(lmEnd.getUTCFullYear(), lmEnd.getUTCMonth(), 1);
-  const oClass = (s) => { s = String(s || ""); if (/rto|return|cancel|reject|undeliver/i.test(s)) return "rto"; if (/deliver/i.test(s)) return "del"; return "tr"; };
-  const mkP = () => ({ orders: 0, value: 0, del: 0, dval: 0, tr: 0, tval: 0, rto: 0, rval: 0 });
+  // Kirana jaisa: cancel alag; total/value me cancel NAHI (cancel = sale nahi). returned = rto only.
+  const oClass = (s) => { s = String(s || ""); if (/cancel/i.test(s)) return "cancel"; if (/rto|return|reject|undeliver/i.test(s)) return "rto"; if (/deliver/i.test(s)) return "del"; return "tr"; };
+  const dayMid = (ms) => { ms = Number(ms); if (!ms || isNaN(ms)) return null; const i = new Date(ms + 5.5 * 3600000); return Date.UTC(i.getUTCFullYear(), i.getUTCMonth(), i.getUTCDate()); };
+  const keysFor = (x) => { const k = []; if (x == null) return k; k.push("all"); if (x === todayStart) k.push("today"); if (x === yStart) k.push("yest"); if (x >= weekStart && x <= todayStart) k.push("week"); if (x >= lastWeekStart && x < weekStart) k.push("lweek"); if (x >= monthStart) k.push("month"); if (x >= lastMonthStart && x < monthStart) k.push("lmonth"); return k; };
+  const mkP = () => ({ placed: 0, pval: 0, del: 0, dval: 0, rto: 0, rval: 0, cancel: 0, cval: 0 });
   const oStats = { today: mkP(), yest: mkP(), week: mkP(), lweek: mkP(), month: mkP(), lmonth: mkP(), all: mkP() };
+  let transitN = 0, transitV = 0; // abhi pipeline me (na deliver, na rto/cancel)
   for (const o of orders.results) {
-    const x = orderDayTs(o, now); if (x == null) continue;
     const amt = Number(o.amount) || 0, cls = oClass(o.status);
-    const add = (p) => { p.orders++; p.value += amt; if (cls === "del") { p.del++; p.dval += amt; } else if (cls === "rto") { p.rto++; p.rval += amt; } else { p.tr++; p.tval += amt; } };
-    add(oStats.all);
-    if (x === todayStart) add(oStats.today);
-    if (x === yStart) add(oStats.yest);
-    if (x >= weekStart && x <= todayStart) add(oStats.week);
-    if (x >= lastWeekStart && x < weekStart) add(oStats.lweek);
-    if (x >= monthStart) add(oStats.month);
-    if (x >= lastMonthStart && x < monthStart) add(oStats.lmonth);
+    if (cls === "tr") { transitN++; transitV += amt; }
+    // "naye aaye" = order place hone ki date se (cancel alag)
+    for (const k of keysFor(orderDayTs(o, now))) {
+      if (cls === "cancel") { oStats[k].cancel++; oStats[k].cval += amt; } else { oStats[k].placed++; oStats[k].pval += amt; }
+    }
+    // Delivered / RTO = asli EVENT ki date se (updated_at = last status change ≈ delivery/RTO ka din)
+    if (cls === "del" || cls === "rto") {
+      for (const k of keysFor(dayMid(o.updated_at) ?? dayMid(o.first_seen))) {
+        if (cls === "del") { oStats[k].del++; oStats[k].dval += amt; } else { oStats[k].rto++; oStats[k].rval += amt; }
+      }
+    }
   }
   return {
     orderStats: oStats,
+    orderTransit: { n: transitN, val: transitV },
     now,
     dailyAvg,
     lastRun,
