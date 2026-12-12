@@ -1943,6 +1943,10 @@ function estCodFee(amount, payment) { if (!/cod/i.test(payment || "")) return 0;
 function pos(v) { return Math.abs(nz(v)); }
 // weight band index (rate-card slabs): 0–3, 3–5, 5–8, 8–10, 10+ ; -1 = weight pata nahi
 function wBand(w) { w = Number(w) || 0; if (w <= 0) return -1; if (w <= 3) return 0; if (w <= 5) return 1; if (w <= 8) return 2; if (w <= 10) return 3; return 4; }
+// invoice-value bands (weight ka proxy jab charged_weight na mile) — spice brand me invoice ≈ weight
+const INVB = [500, 800, 1200, 1800, 2800];
+function invBand(v) { v = Number(v) || 0; for (let i = 0; i < INVB.length; i++) if (v < INVB[i]) return i; return INVB.length; }
+function invBandLabel(i) { const lo = i === 0 ? 0 : INVB[i - 1]; const hi = INVB[i]; return hi ? ("₹" + lo + "-" + hi) : ("₹" + lo + "+"); }
 function median(arr) { if (!arr || !arr.length) return 0; const a = arr.slice().sort((x, y) => x - y); const m = a.length >> 1; return a.length % 2 ? a[m] : (a[m - 1] + a[m]) / 2; }
 // Settlement: SETTLED payouts Kirana se group-by-PAYOUT-ID (exact, per-order), + PENDING bucket (delivered par abhi settle nahi — projected).
 async function computeSettlement(env) {
@@ -1958,12 +1962,14 @@ async function computeSettlement(env) {
   for (const o of orders) { if (o.weight && o.weight > 0) dbWeight[String(o.id)] = Number(o.weight); try { const dd = JSON.parse(o.detail || "{}"); if (dd.state) dbState[String(o.id)] = String(dd.state).trim().toLowerCase(); if (!dbWeight[String(o.id)] && dd.weight > 0) dbWeight[String(o.id)] = Number(dd.weight); } catch (_) {} }
   // LEARN from settled fin_orders (abs): commission rate + shipping ko (zone × weight-band) se, aapke asli data se — v1/v2 card khud adjust
   let sInv = 0, sComm = 0, sShip = 0, nShip = 0;
-  const shipZB = {}, zoneByStateCnt = {}, zoneAvg = {};
+  const shipZB = {}, zoneByStateCnt = {}, zoneAvg = {}, shipZI = {}, shipI = {};
   for (const r of finRows) {
     if (!r.payout_id) continue;
-    if (nz(r.invoice_val) > 0) { sInv += pos(r.invoice_val); sComm += pos(r.commission); }
+    const iv = pos(r.invoice_val);
+    if (iv > 0) { sInv += iv; sComm += pos(r.commission); }
     const ship = pos(r.shipping); if (r.shipping != null) { sShip += ship; nShip++; }
     const zone = (r.zone || "").trim() || null; const w = nz(r.weight_charged);
+    if (ship > 0 && iv > 0) { const ib = invBand(iv); (shipI[ib] || (shipI[ib] = [])).push(ship); if (zone) { const zk = zone + "#" + ib; (shipZI[zk] || (shipZI[zk] = [])).push(ship); } }
     if (zone && ship > 0) {
       (zoneAvg[zone] || (zoneAvg[zone] = [])).push(ship);
       const b = wBand(w); if (b >= 0) { const key = zone + "#" + b; (shipZB[key] || (shipZB[key] = [])).push(ship); }
@@ -1977,6 +1983,8 @@ async function computeSettlement(env) {
   // har zone/band ka median + per-zone median
   const shipZBMed = {}; for (const k in shipZB) shipZBMed[k] = median(shipZB[k]);
   const zoneMed = {}; for (const z in zoneAvg) zoneMed[z] = median(zoneAvg[z]);
+  const shipZIMed = {}; for (const k in shipZI) if (shipZI[k].length >= 2) shipZIMed[k] = median(shipZI[k]); // zone × invoice-band (≥2 samples)
+  const shipIMed = {}; for (const k in shipI) shipIMed[k] = median(shipI[k]); // invoice-band (any zone)
   const zoneByState = {}; for (const st in zoneByStateCnt) { let best = null, bc = -1; for (const z in zoneByStateCnt[st]) if (zoneByStateCnt[st][z] > bc) { bc = zoneByStateCnt[st][z]; best = z; } zoneByState[st] = best; }
   // pending order ka shipping estimate: zone (state se) × weight-band, warna per-zone median, warna overall
   const estShip = (o, detail) => {
@@ -1985,10 +1993,13 @@ async function computeSettlement(env) {
     const st = (detail && detail.state) ? String(detail.state).trim().toLowerCase() : dbState[id];
     if (!zone && st) zone = zoneByState[st];
     if (!zone) zone = "National";
+    const inv = Number(o.amount) || 0; const ib = invBand(inv);
     const b = wBand(w);
     let ship = null, basis = "";
-    if (b >= 0 && shipZBMed[zone + "#" + b] != null) { ship = shipZBMed[zone + "#" + b]; basis = w.toFixed(1) + "kg " + zone; }
-    else if (zoneMed[zone] != null) { ship = zoneMed[zone]; basis = zone + " avg" + (w ? " (" + w.toFixed(1) + "kg band missing)" : " (weight ?)"); }
+    if (b >= 0 && shipZBMed[zone + "#" + b] != null) { ship = shipZBMed[zone + "#" + b]; basis = w.toFixed(1) + "kg · " + zone; }        // best: asli weight × zone
+    else if (shipZIMed[zone + "#" + ib] != null) { ship = shipZIMed[zone + "#" + ib]; basis = zone + " · " + invBandLabel(ib) + " jaisa"; } // weight nahi: zone × invoice-size
+    else if (shipIMed[ib] != null) { ship = shipIMed[ib]; basis = invBandLabel(ib) + " jaisa"; }                                            // invoice-size (any zone)
+    else if (zoneMed[zone] != null) { ship = zoneMed[zone]; basis = zone + " avg"; }
     else { ship = avgShip; basis = "overall avg"; }
     return { ship, zone, weight: w, basis };
   };
@@ -2210,7 +2221,7 @@ async function pushNotify(env, kind, title, body) {
 }
 
 const SW_JS = `
-const KC_CACHE = "kc-shell-v1";
+const KC_CACHE = "kc-shell-v2";
 const KC_STATIC = ["/icon.png", "/icon.svg", "/manifest.webmanifest"];
 self.addEventListener("install", () => self.skipWaiting());
 self.addEventListener("activate", (e) => e.waitUntil((async () => {
@@ -2235,16 +2246,16 @@ self.addEventListener("fetch", (e) => {
     return;
   }
   const isDoc = req.mode === "navigate" || (req.headers.get("accept") || "").indexOf("text/html") !== -1;
-  if (isDoc) { // dashboard shell: stale-while-revalidate (single page @ /)
+  if (isDoc) { // dashboard: NETWORK-FIRST — reload hamesha fresh data de; cache sirf offline fallback (stale nahi dikhega)
     e.respondWith((async () => {
       const c = await caches.open(KC_CACHE);
-      const hit = await c.match("/__shell");
-      const net = fetch(req).then((r) => {
+      try {
+        const r = await fetch(req);
         if (r && r.status === 200 && (r.headers.get("content-type") || "").indexOf("text/html") !== -1) c.put("/__shell", r.clone());
         return r;
-      }).catch(() => null);
-      if (hit) { e.waitUntil(net); return hit; }       // cache hai → instant, fresh bg me
-      const r = await net; return r || (await c.match("/__shell")) || Response.error();
+      } catch (_) {
+        return (await c.match("/__shell")) || Response.error(); // net down → last cached shell
+      }
     })());
     return;
   }

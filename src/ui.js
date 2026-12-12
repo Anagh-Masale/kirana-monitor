@@ -194,6 +194,11 @@ footer{margin-top:28px;display:flex;gap:10px;flex-wrap:wrap;justify-content:flex
 .totop{position:fixed;left:18px;bottom:28px;z-index:56;width:44px;height:44px;border-radius:50%;border:none;background:rgba(30,25,20,.42);color:#fff;font-size:20px;font-weight:700;cursor:pointer;backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);box-shadow:0 4px 14px rgba(0,0,0,.18);opacity:0;transform:translateY(10px);pointer-events:none;transition:opacity .25s ease,transform .25s ease}
 .totop.show{opacity:1;transform:translateY(0);pointer-events:auto}
 .totop:hover{background:rgba(30,25,20,.62)}
+.ptr{position:fixed;top:0;left:0;right:0;z-index:60;display:flex;justify-content:center;pointer-events:none;transform:translateY(-60px)}
+.ptr.anim{transition:transform .18s ease}
+.ptr .ptrc{margin-top:8px;background:rgba(30,25,20,.82);color:#fff;font-size:13px;font-weight:600;padding:6px 14px;border-radius:999px;box-shadow:0 4px 14px rgba(0,0,0,.2);-webkit-backdrop-filter:blur(4px);backdrop-filter:blur(4px)}
+.ptr .ptrc.spin::before{content:"";display:inline-block;width:12px;height:12px;margin-right:7px;border:2px solid #fff;border-top-color:transparent;border-radius:50%;vertical-align:-2px;animation:ptrspin .7s linear infinite}
+@keyframes ptrspin{to{transform:rotate(360deg)}}
 @media(max-width:620px){.rgrow{grid-template-columns:92px 1fr auto}}
 .scrolllist{max-height:68vh;overflow:auto;margin:0 -8px}
 .lead{list-style:none;margin:0;padding:0}
@@ -610,7 +615,7 @@ function pendCard(p,d){var mx=(p.gross||p.settlement)||1;
  return '<div class="card"><div class="swk">Agle payout me jaane waale <span class="pill proj">PENDING · PROJECTED</span></div>'
   +'<div class="sub" style="margin:2px 0 10px">'+p.count+' delivered order jo abhi kisi payout me nahi · payout ~'+dmy(p.payDate)+'</div>'
   +'<div class="snet">~'+rup(p.settlement)+'<span class="sub" style="font-weight:600"> projected settlement</span></div>'+wf
-  +'<div class="sub" style="margin:8px 0">⚠️ Ye ESTIMATE hai (Kirana ne abhi settle nahi kiya). Shipping har order ke <b>weight × zone</b> se nikaala (aapke settled data se seekha — order me [basis] dikhta hai). Commission '+(d.commRate*100).toFixed(1)+'%. TDS/TCS settle par katega. Settle hote hi EXACT ho jaayega.</div>'
+  +'<div class="sub" style="margin:8px 0">⚠️ Ye ESTIMATE hai (Kirana ne abhi settle nahi kiya). Shipping aapke <b>settled orders</b> se seekhi — jahan asli weight mila wahan <b>weight × zone</b>, warna <b>usi zone + usi invoice-size</b> wale settled orders ne jitna diya (har order me [basis] dikhta hai). Commission '+(d.commRate*100).toFixed(1)+'%. TDS/TCS settle par katega. Settle hote hi EXACT ho jaayega.</div>'
   +'<button class="btn mini ghost" onclick="toggleOrds(\\'pendords\\',this)">'+p.count+' orders ka breakup ▾</button>'+ordList(p.orders,"pendords")+'</div>';}
 // PAID payout — accordion (collapsed by default, header click pe khule, ek open to dusra band)
 function payoutCard(w,i){var id="po"+i;var mx=(w.hasOrders?(w.gross||w.settlement):w.settlement)||1;
@@ -719,6 +724,20 @@ function renderRegions(){var d=window._RG;if(!d)return;var el=document.getElemen
  var hi='<div class="rghirow">'+(topD?'<div class="rgchip"><div class="sub">Sabse zyada demand (state)</div><b>'+esc(topD.name)+'</b> · '+topD.orders+' order · '+rup(topD.sales)+'</div>':'')+(topC?'<div class="rgchip"><div class="sub">Top city</div><b>'+esc(topC.name)+'</b> · '+topC.orders+' order</div>':'')+(worst?'<div class="rgchip bad"><div class="sub">Sabse zyada RTO (state, ≥3 order)</div><b>'+esc(worst.name)+'</b> · '+worst.rtoPct+'% ('+worst.rto+'/'+worst.orders+')</div>':'')+'</div>';
  el.innerHTML=ctrl+hi+mapCard+bars;}
 window.addEventListener("scroll",function(){var b=document.getElementById("totop");if(b)b.classList.toggle("show",(window.scrollY||document.documentElement.scrollTop)>420);},{passive:true});
+// Pull-to-refresh (PWA me native nahi hota) + app wapas foreground aane par fresh
+(function(){
+ var startY=0,pulling=false,dist=0,THRESH=65,MAX=100;
+ function ptr(){return document.getElementById("ptr");} function ptrc(){return document.getElementById("ptrc");}
+ function atTop(){return (window.scrollY||document.documentElement.scrollTop)<=0;}
+ function show(d){var p=ptr(),c=ptrc();if(!p)return;p.classList.remove("anim");p.style.transform="translateY("+(Math.min(d,MAX)-60)+"px)";if(c)c.textContent=d>=THRESH?"↑ Chhodo — refresh":"↓ Khicho refresh";}
+ function reset(){var p=ptr();if(!p)return;p.classList.add("anim");p.style.transform="";}
+ window.addEventListener("touchstart",function(e){if(atTop()&&e.touches.length===1){startY=e.touches[0].clientY;pulling=true;dist=0;}else pulling=false;},{passive:true});
+ window.addEventListener("touchmove",function(e){if(!pulling)return;dist=e.touches[0].clientY-startY;if(dist>0&&atTop())show(dist);else reset();},{passive:true});
+ window.addEventListener("touchend",function(){if(!pulling)return;pulling=false;if(dist>=THRESH){var p=ptr(),c=ptrc();if(p){p.classList.add("anim");p.style.transform="translateY(10px)";}if(c){c.textContent="Refresh ho raha…";c.classList.add("spin");}location.reload();}else reset();});
+ var hid=0;
+ document.addEventListener("visibilitychange",function(){if(document.visibilityState==="hidden")hid=Date.now();else if(document.visibilityState==="visible"&&hid&&Date.now()-hid>15000)location.reload();});
+ window.addEventListener("pageshow",function(e){if(e.persisted)location.reload();});
+})();
 async function linkOld(btn){var r=sRow(btn),sel=r.querySelector(".in-link"),from=sel&&sel.value;
  if(!from){alert("Pehle purana product chuniye");return;}
  var nm=sel.options[sel.selectedIndex].text;
@@ -1261,6 +1280,7 @@ export function dashboardPage(d, env, lang) {
 
   </div>
 <div class="fabtip" id="fabtip">🤖 ${lang === "hi" ? "Poochhiye: kaunse order NDR/RTO hue, aaj ki sale, top product, kya out of stock hai" : "Ask: which orders are NDR/RTO, today's sale, top product, what's out of stock"}</div>
+<div class="ptr" id="ptr"><div class="ptrc" id="ptrc">↓ Khicho refresh</div></div>
 <button class="totop" id="totop" onclick="window.scrollTo({top:0,behavior:'smooth'})" aria-label="Upar jaayein" title="Upar">↑</button>
 <button class="fab" id="fab" onclick="toggleChat()" aria-label="Assistant">🤖</button>
 <div class="chatpanel" id="chatpanel">
