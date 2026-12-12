@@ -2223,45 +2223,69 @@ async function pushNotify(env, kind, title, body) {
 }
 
 // Cold-start splash — instant, animated (Anagh branding + shoppers queue). Sirf cold start; warm session turant skip.
-const SPLASH_HTML = `<!doctype html><html lang="hi" style="background:#FBF7F0"><head><meta charset="utf-8">
+const SPLASH_HTML = `<!doctype html><html lang="hi" style="background:#4e1f0c"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="theme-color" content="#FBF7F0"><title>Anagh Masale</title>
+<meta name="theme-color" content="#4e1f0c"><title>Anagh Masale</title>
 <style>
 *{margin:0;padding:0;box-sizing:border-box}
-html,body{height:100%;background:#FBF7F0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;overflow:hidden}
-.wrap{height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:24px;text-align:center}
-.brand{font-family:Georgia,"Times New Roman",serif;font-size:40px;font-weight:700;letter-spacing:1px;color:#C4623A;opacity:0;transform:translateY(12px);animation:rise .7s .1s ease forwards}
-.brand .m{color:#7a4a2b}
-.tag{margin-top:6px;font-size:13px;letter-spacing:3px;text-transform:uppercase;color:#a98f76;opacity:0;animation:fade .8s .5s ease forwards}
-.scene{position:relative;width:280px;height:70px;margin:34px 0 10px;overflow:hidden}
-.store{position:absolute;right:4px;top:50%;transform:translateY(-50%);font-size:40px;filter:drop-shadow(0 3px 4px rgba(0,0,0,.12))}
-.shopper{position:absolute;top:50%;font-size:26px;transform:translate(-40px,-50%);animation:walk 2.6s linear infinite}
-.shopper:nth-child(2){animation-delay:0s}
-.shopper:nth-child(3){animation-delay:.9s}
-.shopper:nth-child(4){animation-delay:1.8s}
-@keyframes walk{0%{transform:translate(-40px,-50%);opacity:0}12%{opacity:1}72%{opacity:1}88%{transform:translate(210px,-50%);opacity:0}100%{opacity:0}}
-.dots{display:flex;gap:7px;margin-top:8px}
-.dots i{width:8px;height:8px;border-radius:50%;background:#C4623A;opacity:.3;animation:blink 1.2s infinite}
-.dots i:nth-child(2){animation-delay:.2s}.dots i:nth-child(3){animation-delay:.4s}
-@keyframes blink{0%,100%{opacity:.25;transform:scale(.85)}40%{opacity:1;transform:scale(1)}}
-.load{margin-top:14px;font-size:13px;color:#a98f76;letter-spacing:.5px;opacity:0;animation:fade .8s .6s ease forwards}
-.cred{position:fixed;bottom:26px;left:0;right:0;text-align:center;font-size:11px;letter-spacing:1.5px;color:#c3b4a3;opacity:0;animation:fade 1s 1s ease forwards}
-@keyframes rise{to{opacity:1;transform:translateY(0)}}
-@keyframes fade{to{opacity:1}}
+html,body{height:100%;overflow:hidden;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;
+ background:radial-gradient(130% 120% at 50% 12%,#8a3b18 0%,#5a2410 52%,#2c1206 100%)}
+.wrap{position:relative;height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:24px;text-align:center;z-index:2}
+/* udte rangeen masale */
+.sp{position:absolute;bottom:-24px;border-radius:50%;opacity:0;z-index:1;filter:blur(.2px);animation:rise linear infinite;animation-fill-mode:both}
+@keyframes rise{0%{transform:translateY(0) translateX(0) rotate(0);opacity:0}8%{opacity:.95}70%{opacity:.8}100%{transform:translateY(-112vh) translateX(var(--x,0)) rotate(360deg);opacity:0}}
+/* emblem: ghoomta gold ring + monogram */
+.emb{position:relative;width:132px;height:132px;display:grid;place-items:center;animation:pop .8s cubic-bezier(.2,1.4,.4,1) both}
+.ring{position:absolute;inset:0;border-radius:50%;background:conic-gradient(from 0deg,#FFE3A6,#E79A2B 35%,transparent 62%,transparent);animation:spin 1.15s linear infinite;
+ -webkit-mask:radial-gradient(circle,transparent 58px,#000 59px);mask:radial-gradient(circle,transparent 58px,#000 59px)}
+.ring2{position:absolute;inset:9px;border-radius:50%;border:1.5px dashed rgba(255,214,150,.35);animation:spin 9s linear infinite reverse}
+.core{position:relative;width:104px;height:104px;border-radius:50%;display:grid;place-items:center;
+ background:radial-gradient(circle at 50% 35%,#7a3417,#3c1708);box-shadow:0 0 0 1px rgba(255,214,150,.18),0 10px 30px rgba(0,0,0,.45),inset 0 2px 10px rgba(255,180,100,.18);animation:glow 2.2s ease-in-out infinite}
+.mono{font-family:Georgia,serif;font-size:60px;font-weight:700;line-height:1;background:linear-gradient(180deg,#FFE9C2,#E79A2B);-webkit-background-clip:text;background-clip:text;color:transparent;margin-top:4px}
+@keyframes spin{to{transform:rotate(360deg)}}
+@keyframes glow{0%,100%{box-shadow:0 0 0 1px rgba(255,214,150,.18),0 10px 30px rgba(0,0,0,.45),inset 0 2px 10px rgba(255,180,100,.14)}50%{box-shadow:0 0 0 1px rgba(255,214,150,.3),0 12px 38px rgba(0,0,0,.5),inset 0 2px 16px rgba(255,190,110,.3)}}
+@keyframes pop{0%{transform:scale(.4);opacity:0}60%{transform:scale(1.08)}100%{transform:scale(1);opacity:1}}
+/* wordmark shimmer */
+.word{margin-top:30px;font-family:Georgia,"Times New Roman",serif;font-size:34px;font-weight:700;letter-spacing:3px;
+ background:linear-gradient(90deg,#E79A2B 0%,#FFF1D6 48%,#E79A2B 100%);background-size:220% 100%;-webkit-background-clip:text;background-clip:text;color:transparent;
+ opacity:0;animation:up .7s .25s ease both,shine 2.8s linear infinite}
+.sub{margin-top:9px;font-size:12px;letter-spacing:4px;text-transform:uppercase;color:#f0c58c;opacity:0;animation:up .7s .45s ease both}
+.sub b{color:#ffdca3;font-weight:600}
+@keyframes shine{to{background-position:-220% 0}}
+@keyframes up{from{opacity:0;transform:translateY(14px)}to{opacity:1;transform:translateY(0)}}
+/* progress */
+.bar{position:relative;width:176px;height:4px;margin-top:30px;border-radius:4px;overflow:hidden;background:rgba(255,220,150,.16);opacity:0;animation:up .7s .6s ease both}
+.bar i{position:absolute;top:0;left:0;height:100%;width:42%;border-radius:4px;background:linear-gradient(90deg,transparent,#FFD98A,#FFF1D6,#FFD98A,transparent);animation:slide 1.25s ease-in-out infinite}
+@keyframes slide{0%{transform:translateX(-120%)}100%{transform:translateX(320%)}}
+.load{margin-top:14px;font-size:12.5px;color:#e9bd86;letter-spacing:1px;opacity:0;animation:up .7s .7s ease both}
+.cred{position:fixed;bottom:30px;left:0;right:0;text-align:center;font-size:11px;letter-spacing:2px;color:rgba(255,220,170,.5);opacity:0;animation:up 1s 1s ease both;z-index:2}
+.cred b{color:rgba(255,224,170,.85);font-weight:600;letter-spacing:1px}
 </style></head>
-<body><div class="wrap">
-<div class="brand">अनघ <span class="m">Masale</span></div>
-<div class="tag">Premium Spices</div>
-<div class="scene"><span class="store">🏪</span><span class="shopper">🧍‍♂️</span><span class="shopper">🧍‍♀️</span><span class="shopper">🧍</span></div>
-<div class="dots"><i></i><i></i><i></i></div>
-<div class="load">Load ho raha hai…</div>
+<body>
+<span class="sp" style="left:8%;width:9px;height:9px;background:#F2B705;--x:24px;animation-duration:6.5s;animation-delay:0s"></span>
+<span class="sp" style="left:18%;width:6px;height:6px;background:#E23B2E;--x:-18px;animation-duration:7.8s;animation-delay:1.2s"></span>
+<span class="sp" style="left:28%;width:11px;height:11px;background:#F2762E;--x:30px;animation-duration:5.8s;animation-delay:.4s"></span>
+<span class="sp" style="left:40%;width:7px;height:7px;background:#8FB339;--x:-26px;animation-duration:8.4s;animation-delay:2.1s"></span>
+<span class="sp" style="left:52%;width:9px;height:9px;background:#FFCE54;--x:18px;animation-duration:6.8s;animation-delay:.9s"></span>
+<span class="sp" style="left:63%;width:6px;height:6px;background:#E23B2E;--x:-22px;animation-duration:7.2s;animation-delay:1.8s"></span>
+<span class="sp" style="left:72%;width:10px;height:10px;background:#F2762E;--x:28px;animation-duration:6.1s;animation-delay:.2s"></span>
+<span class="sp" style="left:82%;width:7px;height:7px;background:#F2B705;--x:-20px;animation-duration:8.1s;animation-delay:1.5s"></span>
+<span class="sp" style="left:90%;width:9px;height:9px;background:#8FB339;--x:16px;animation-duration:6.9s;animation-delay:2.6s"></span>
+<span class="sp" style="left:34%;width:5px;height:5px;background:#FFCE54;--x:-14px;animation-duration:9s;animation-delay:3.2s"></span>
+<span class="sp" style="left:58%;width:12px;height:12px;background:#F2762E;--x:22px;animation-duration:5.6s;animation-delay:3.8s"></span>
+<span class="sp" style="left:14%;width:8px;height:8px;background:#FFCE54;--x:26px;animation-duration:7.5s;animation-delay:4.3s"></span>
+<div class="wrap">
+<div class="emb"><div class="ring"></div><div class="ring2"></div><div class="core"><span class="mono">अ</span></div></div>
+<div class="word">ANAGH MASALE</div>
+<div class="sub">प्रीमियम मसाले · <b>Premium Spices</b></div>
+<div class="bar"><i></i></div>
+<div class="load">Taiyaari ho rahi hai…</div>
 </div>
-<div class="cred">Designed by Seamlyn</div>
+<div class="cred">Crafted by <b>Seamlyn</b></div>
 <script>
 (function(){var go=function(){location.replace("/?full=1");};
 try{if(sessionStorage.getItem("kc_warm")){go();return;}sessionStorage.setItem("kc_warm","1");}catch(e){}
-// cold start: animation ko ek frame paint hone do, phir asli dashboard load karo (wo aane tak splash dikhta rahega)
-setTimeout(go,260);})();
+setTimeout(go,500);})();
 </script></body></html>`;
 
 const SW_JS = `
